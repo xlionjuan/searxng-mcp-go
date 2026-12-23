@@ -7,7 +7,7 @@
 #
 # Run:
 #   bash searxng-server-test/test-pid-helper.sh
-#   just test-pid-helper
+#   just test-server-pid-helper
 #
 # Each test prints PASS/FAIL with a short label. Non-zero exit on any FAIL.
 

@@ -56,5 +56,4 @@ jobs:
 
       - name: Cleanup
         if: always()
-        working-directory: searxng-server-test
         run: just test-server-stop

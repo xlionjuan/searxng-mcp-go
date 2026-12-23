@@ -69,27 +69,35 @@ jobs:
           echo "WARNING! Runner log will stop updating after connection established, wait the disconnect step done and it should show up again."
           sudo wg-quick up wg0
 
-      # wretry.action rationale: upstream search engines (Google, Bing, etc.)
+      # Retry rationale: upstream search engines (Google, Bing, etc.)
       # probabilistically rate-limit or ban the CI SearXNG instance during
       # automated E2E runs. This is not a code or SearXNG bug — it is inherent
-      # to meta-search against live third-party engines. The retry wrapper
+      # to meta-search against live third-party engines. The retry loop
       # retries the full test run to land on a clean window where no engine is
       # throttling us.
       # Library-level retry (SEARXNG_MAX_RETRIES=2) covers single-request
       # flakes; CI-level retry covers whole-instance throttling.
-      # attempt_limit=3: empirically sufficient for CI. Worst case:
+      # 3 attempts: empirically sufficient for CI. Worst case:
       # 3 × (600s + 10s) ≈ 30 min, well within the default job timeout.
       - name: E2E test — MCP stdio (with retry)
-        uses: Wandalen/wretry.action@e68c23e6309f2871ca8ae4763e7629b9c258e1ea # v3.8.0
         env:
           E2E_MCP_BINARY: ./searxng-mcp-go
-        with:
-          command: just test-e2e-mcp
-          attempt_limit: 3
-          attempt_delay: 10000 # 10 s (ms)
-        #  time_out: 900000           # 900 s = 15 min (ms) : caused continued waiting after success
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            echo "=== MCP stdio E2E attempt ${attempt}/3 ==="
+            if just test-e2e-mcp; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Attempt ${attempt}/3 failed; sleeping 10s before retry..."
+              sleep 10
+            fi
+          done
+          echo "MCP stdio E2E failed after 3 attempts"
+          exit 1
 
-      # Same wretry rationale as the MCP stdio step above (upstream engine
+      # Same retry rationale as the MCP stdio step above (upstream engine
       # throttling requires multiple attempts to find a clean window).
       # CLI smoke: replaces the previous shell grep / python3 smoke steps.
       # Live-server assertions live in Go E2E (TestCLISmoke) so they share
@@ -97,13 +105,22 @@ jobs:
       # exit-code checks that do not depend on a live response.
       # See AGENTS.md "E2E Tests" for the hard rule.
       - name: E2E test — CLI smoke (with retry)
-        uses: Wandalen/wretry.action@e68c23e6309f2871ca8ae4763e7629b9c258e1ea # v3.8.0
         env:
           E2E_MCP_BINARY: ./searxng-mcp-go
-        with:
-          command: just test-e2e-cli-smoke
-          attempt_limit: 3
-          attempt_delay: 10000 # 10 s (ms)
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            echo "=== CLI smoke E2E attempt ${attempt}/3 ==="
+            if just test-e2e-cli-smoke; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Attempt ${attempt}/3 failed; sleeping 10s before retry..."
+              sleep 10
+            fi
+          done
+          echo "CLI smoke E2E failed after 3 attempts"
+          exit 1
 
       - name: E2E test — empty query fails
         run: |
@@ -122,5 +139,4 @@ jobs:
 
       - name: Cleanup
         if: always()
-        working-directory: searxng-server-test
         run: just test-server-stop

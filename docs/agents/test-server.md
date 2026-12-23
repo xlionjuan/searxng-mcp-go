@@ -57,8 +57,12 @@ script changes or ownership checks.
 - `01-start-bg.sh` polls readiness for up to 30 seconds, then exits while the
   server remains detached in the background.
 - `settings.yml` is generated from SearXNG defaults and configured by
-  `searxng-server-test/apply-settings.py`, which enables JSON format, enables
-  the `yahoo` / `bing` / `ddg definitions` engines, injects an offline
+  `searxng-server-test/apply-settings.py`, which enables JSON format, caps
+  `outgoing.max_request_timeout` at `5.0` (below the Go client's `8s` default
+  timeout so slow upstream engines do not stall an entire query past the client
+  deadline), sets `general.contact_url` (so engines requiring contact metadata
+  such as Wikipedia, Wikidata, and OpenStreetMap load cleanly on startup),
+  enables the `yahoo` / `bing` / `ddg definitions` engines, injects an offline
   `empty engine` (backed by SearXNG's built-in `dummy` engine in a custom
   `empty` category so E2E tests can deterministically exercise the
   empty-results error path), and generates a random secret key.

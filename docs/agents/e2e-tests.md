@@ -8,9 +8,15 @@
   cases occur).
 - Exceptions are owner-approved and documented. Known limitations of the CI
   SearXNG instance — for example, the `files` category being excluded from
-  `TestMCPFunctional_Categories`, or the `time_range=""` subtest
+  `TestMCPFunctional_Categories`, the `time_range=""` subtest
   (`TestMCPFunctional_TimeRanges/all`) downgrading zero-result outcomes to a
-  `WARNING SUMMARY` entry — must not be broadened without approval. The
+  `WARNING SUMMARY` entry, or `TestMCPStdioE2E_NewsCategoryTimeRange` routing
+  missing `publishedDate` through `WARNING SUMMARY` (because among default
+  `news` engines supporting `time_range`, `bing news` omits `publishedDate` by
+  design, `reuters` returns HTTP 401 and gets suspended, and other default
+  `news` engines do not support `time_range`) — must not be broadened without
+  approval. Strict end-to-end `publishedDate` verification is covered by
+  `TestMCPStdioE2E_PublishedDate` (`duckduckgo news` without `time_range`). The
   `time_range="day"`, `"month"`, and `"year"` subtests are expected to
   potentially return zero results and log the outcome as
   `(persistent, expected)`; they are not downgraded to warnings and are not
@@ -32,9 +38,10 @@
 `.github/workflows/e2e.yml` wraps all E2E test suites — those matching
 `-run 'TestMCP'` (which covers the `TestMCPFunctional_*`, `TestMCPStdioE2E_*`,
 `TestMCPErrors_*`, `TestMCPLifecycle_*`, `TestMCPFirstMessage_*`, and
-`TestMCPExitCode_StdinValidation` families) and `-run 'TestCLISmoke'` — in
-`Wandalen/wretry.action` with `attempt_limit=3`. `.github/workflows/e2e.yml:87`
-and `:104` delegate the `go test` invocations to the root `justfile` via
+`TestMCPExitCode_StdinValidation` families) and `-run 'TestCLISmoke'` — in a
+native 3-attempt shell retry loop (`10s` delay between failed attempts). The
+`E2E test — MCP stdio (with retry)` and `E2E test — CLI smoke (with retry)`
+steps delegate the `go test` invocations to the root `justfile` via
 `just test-e2e-mcp` and `just test-e2e-cli-smoke` (which run
 `go test -v -tags=e2e -run 'TestMCP' -race -count=1 -timeout=600s .` and
 `go test -v -tags=e2e -run 'TestCLISmoke' -race -count=1 -timeout=600s .`,

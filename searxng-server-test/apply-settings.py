@@ -9,8 +9,11 @@ and list indentation so local diffs stay focused on the intended changes.
 Operations performed:
   1. Generate a random secret_key (replaces "ultrasecretkey")
   2. Ensure 'json' is in search.formats
-  3. Set yahoo, bing, and ddg definitions engines to disabled: false
-  4. Re-read and verify all modifications were applied successfully
+  3. Set outgoing.max_request_timeout to 5.0 (below the 8s Go client default)
+  4. Set general.contact_url so engines requiring contact metadata load cleanly
+  5. Set yahoo, bing, and ddg definitions engines to disabled: false
+  6. Ensure the offline always-empty test engine is registered
+  7. Re-read and verify all modifications were applied successfully
 
 Usage:
     uv run --locked --project searxng-server-test --no-sync python3 \
@@ -35,6 +38,8 @@ from ruamel.yaml import YAML
 
 
 TARGET_ENGINES = ("yahoo", "bing", "ddg definitions")
+MAX_REQUEST_TIMEOUT = 5.0
+CONTACT_URL = "https://github.com/xlionjuan/searxng-mcp-go"
 
 # Always-empty test engine for E2E. It uses SearXNG's built-in "dummy"
 # engine (searx/engines/dummy.py), whose response() always returns an empty
@@ -147,6 +152,45 @@ def ensure_json_format(data: Any) -> bool:
     return True
 
 
+def set_max_request_timeout(data: Any) -> bool:
+    """Set outgoing.max_request_timeout below the Go client's 8s default timeout.
+
+    Returns True if updated, False if already set to the target value.
+    """
+    outgoing = data.get("outgoing")
+    if outgoing is None:
+        outgoing = {}
+        data["outgoing"] = outgoing
+    elif not isinstance(outgoing, dict):
+        print("Error: outgoing must be a YAML mapping", file=sys.stderr)
+        sys.exit(1)
+
+    current = outgoing.get("max_request_timeout")
+    if isinstance(current, float) and current == MAX_REQUEST_TIMEOUT:
+        return False
+    outgoing["max_request_timeout"] = MAX_REQUEST_TIMEOUT
+    return True
+
+
+def set_contact_url(data: Any) -> bool:
+    """Set general.contact_url so engines requiring contact info load cleanly.
+
+    Returns True if updated, False if already set to the target value.
+    """
+    general = data.get("general")
+    if general is None:
+        general = {}
+        data["general"] = general
+    elif not isinstance(general, dict):
+        print("Error: general must be a YAML mapping", file=sys.stderr)
+        sys.exit(1)
+
+    if general.get("contact_url") == CONTACT_URL:
+        return False
+    general["contact_url"] = CONTACT_URL
+    return True
+
+
 def enable_engine(data: Any, engine_name: str) -> EngineStatus:
     """Set disabled: false for an engine by name."""
     engines = data.get("engines", [])
@@ -201,6 +245,32 @@ def verify_data(data: Any) -> list[str]:
         errors.append("search.formats is not a YAML list")
     elif "json" not in formats:
         errors.append("JSON format not found in search.formats")
+
+    outgoing = data.get("outgoing")
+    if not isinstance(outgoing, dict):
+        errors.append("outgoing is missing or not a YAML mapping")
+    else:
+        max_timeout = outgoing.get("max_request_timeout")
+        if (
+            isinstance(max_timeout, bool)
+            or not isinstance(max_timeout, (int, float))
+            or float(max_timeout) != MAX_REQUEST_TIMEOUT
+        ):
+            errors.append(
+                f"outgoing.max_request_timeout is {max_timeout!r}, "
+                f"expected {MAX_REQUEST_TIMEOUT}"
+            )
+
+    general = data.get("general")
+    if not isinstance(general, dict):
+        errors.append("general is missing or not a YAML mapping")
+    else:
+        contact_url = general.get("contact_url")
+        if contact_url != CONTACT_URL:
+            errors.append(
+                f"general.contact_url is {contact_url!r}, "
+                f"expected {CONTACT_URL!r}"
+            )
 
     engines = data.get("engines", [])
     if not isinstance(engines, list):
@@ -271,7 +341,19 @@ def main() -> None:
     else:
         print("  JSON format already enabled ✓")
 
-    # 3. Enable target engines
+    # 3. Cap outgoing.max_request_timeout below Go client default (8s)
+    if set_max_request_timeout(data):
+        print(f"  Set outgoing.max_request_timeout = {MAX_REQUEST_TIMEOUT} ✓")
+    else:
+        print(f"  outgoing.max_request_timeout already {MAX_REQUEST_TIMEOUT} ✓")
+
+    # 4. Set general.contact_url so engines requiring contact info load cleanly
+    if set_contact_url(data):
+        print(f"  Set general.contact_url = {CONTACT_URL} ✓")
+    else:
+        print(f"  general.contact_url already {CONTACT_URL} ✓")
+
+    # 5. Enable target engines
     for engine_name in TARGET_ENGINES:
         status = enable_engine(data, engine_name)
         if status is EngineStatus.ENABLED:
@@ -281,13 +363,13 @@ def main() -> None:
         else:
             print(f"  {engine_name} engine not found ✗", file=sys.stderr)
 
-    # 3b. Ensure the always-empty test engine exists
+    # 6. Ensure the always-empty test engine exists
     if ensure_empty_engine(data):
         print("  Added empty engine ✓")
     else:
         print("  Empty engine already present ✓")
 
-    # 4. Verify in memory before writing; this gives dry-run and missing-engine
+    # 7. Verify in memory before writing; this gives dry-run and missing-engine
     # paths the same contract as the final on-disk verification.
     fail_on_errors(verify_data(data))
 
@@ -295,11 +377,11 @@ def main() -> None:
         print("  Dry run: settings not written ✓")
         return
 
-    # 5. Write modified settings atomically
+    # 8. Write modified settings atomically
     save_settings(path, data)
     print("  Settings written ✓")
 
-    # 6. Verify by re-reading
+    # 9. Verify by re-reading
     verify_settings(path)
 
 

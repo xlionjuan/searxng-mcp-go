@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"searxng-mcp-go/internal/searxng"
 )
 
 func TestMCPStdioE2E_BasicSearch(t *testing.T) {
@@ -220,6 +222,27 @@ func TestMCPStdioE2E_ValidationSampling(t *testing.T) {
 	t.Log("MCP stdio validation sampling verified")
 }
 
+type newsResultFlags struct {
+	hasPublishedDate bool
+	hasHTTPURL       bool
+}
+
+func inspectNewsResults(results []searxng.SearchResult) newsResultFlags {
+	var flags newsResultFlags
+
+	for _, result := range results {
+		if result.PublishedDate != nil && strings.TrimSpace(*result.PublishedDate) != "" {
+			flags.hasPublishedDate = true
+		}
+
+		if strings.HasPrefix(result.URL, "http://") || strings.HasPrefix(result.URL, "https://") {
+			flags.hasHTTPURL = true
+		}
+	}
+
+	return flags
+}
+
 func TestMCPStdioE2E_NewsCategoryTimeRange(t *testing.T) {
 	searxngURL := os.Getenv("SEARXNG_URL")
 	if searxngURL == "" {
@@ -248,8 +271,13 @@ func TestMCPStdioE2E_NewsCategoryTimeRange(t *testing.T) {
 	// SearXNG instance: it can persistently return 0 results. Retry
 	// cannot fix this (it is not transient), so route the zero-result
 	// outcome through WARNING SUMMARY. Non-empty shape checks
-	// (limit ceiling, publishedDate, http URL) remain strict when
-	// results are present.
+	// (limit ceiling, http URL) remain strict when results are present.
+	// Missing publishedDate is also routed through WARNING SUMMARY
+	// (owner-approved exception): among default news engines supporting
+	// time_range, bing news omits publishedDate by design and reuters
+	// returns HTTP 401 and gets suspended, while the remaining default
+	// news engines do not support time_range. Strict end-to-end
+	// publishedDate verification lives in TestMCPStdioE2E_PublishedDate.
 	if len(response.Results) == 0 {
 		warning := "news category with time range results length = 0, want 1..5"
 		warnings.Addf("%s", warning)
@@ -260,30 +288,75 @@ func TestMCPStdioE2E_NewsCategoryTimeRange(t *testing.T) {
 				"\nresponse: %#v\nstderr:\n%s", len(response.Results), response, stderr.String())
 		}
 
-		hasPublishedDate := false
-		hasHTTPURL := false
+		flags := inspectNewsResults(response.Results)
 
-		for _, result := range response.Results {
-			if result.PublishedDate != nil && strings.TrimSpace(*result.PublishedDate) != "" {
-				hasPublishedDate = true
-			}
-
-			if strings.HasPrefix(result.URL, "http://") || strings.HasPrefix(result.URL, "https://") {
-				hasHTTPURL = true
-			}
+		if !flags.hasPublishedDate {
+			warning := "news category with time range: no result had publishedDate"
+			warnings.Addf("%s", warning)
+			t.Logf("%s\nresponse: %#v\nstderr:\n%s", warning, response, stderr.String())
 		}
 
-		if !hasPublishedDate {
-			t.Fatalf("no result had publishedDate\nresponse: %#v\nstderr:\n%s", response, stderr.String())
-		}
-
-		if !hasHTTPURL {
+		if !flags.hasHTTPURL {
 			t.Fatalf("no result had an http(s) URL\nresponse: %#v\nstderr:\n%s", response, stderr.String())
 		}
 	}
 
 	warnings.Report(t)
 	t.Log("MCP stdio news category + time range verified")
+}
+
+// TestMCPStdioE2E_PublishedDate strictly verifies end-to-end publishedDate
+// propagation from SearXNG through the MCP stdio boundary using duckduckgo
+// news without time_range.
+func TestMCPStdioE2E_PublishedDate(t *testing.T) {
+	searxngURL := os.Getenv("SEARXNG_URL")
+	if searxngURL == "" {
+		t.Skip("SEARXNG_URL not set")
+	}
+
+	var warnings e2eWarnings
+
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+
+	session, stderr, _ := startMCPSession(ctx, t, searxngURL)
+
+	searchTool := findSearchTool(ctx, t, session, stderr)
+	t.Logf("found tool: %s", searchTool.Name)
+
+	response, isEmptyResults := requireSearchResponseAllowEmptyResults(ctx, t, session, map[string]any{
+		"query":    "technology",
+		"engines":  "duckduckgo news",
+		"language": "en",
+		"limit":    5,
+	}, stderr, &warnings, "publishedDate search")
+
+	switch {
+	case isEmptyResults:
+		t.Log("publishedDate search: empty results (tolerated)")
+	case len(response.Results) == 0:
+		warning := "publishedDate search results length = 0, want 1..5"
+		warnings.Addf("%s", warning)
+		t.Logf("%s\nresponse: %#v\nstderr:\n%s", warning, response, stderr.String())
+	default:
+		if len(response.Results) > 5 {
+			t.Fatalf("results length = %d, want 1..5"+
+				"\nresponse: %#v\nstderr:\n%s", len(response.Results), response, stderr.String())
+		}
+
+		flags := inspectNewsResults(response.Results)
+
+		if !flags.hasPublishedDate {
+			t.Fatalf("no result had publishedDate\nresponse: %#v\nstderr:\n%s", response, stderr.String())
+		}
+
+		if !flags.hasHTTPURL {
+			t.Fatalf("no result had an http(s) URL\nresponse: %#v\nstderr:\n%s", response, stderr.String())
+		}
+	}
+
+	warnings.Report(t)
+	t.Log("MCP stdio publishedDate verified")
 }
 
 func TestMCPStdioE2E_UnicodeQueryRoundTrip(t *testing.T) {
