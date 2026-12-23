@@ -48,8 +48,8 @@ func TestHTTPStatusError(t *testing.T) {
 				t.Errorf("expected error containing %q, got: %v", tc.errContains, err)
 			}
 
-			var searxngErr *searxng.SearXNGError
-			if !errors.As(err, &searxngErr) {
+			searxngErr, ok := errors.AsType[*searxng.SearXNGError](err)
+			if !ok {
 				t.Fatalf("expected *SearXNGError, got type %T", err)
 			}
 
@@ -81,8 +81,8 @@ func TestHTTPStatusError_HTMLBodyNotInErrorMessage(t *testing.T) {
 		t.Errorf("error message should not contain HTML body content, got: %s", errMsg)
 	}
 
-	var searxngErr *searxng.SearXNGError
-	if !errors.As(err, &searxngErr) {
+	searxngErr, ok := errors.AsType[*searxng.SearXNGError](err)
+	if !ok {
 		t.Fatalf("expected *SearXNGError, got type %T", err)
 	}
 
@@ -98,8 +98,8 @@ func TestSearXNGError_ResponseBodyField(t *testing.T) {
 
 	err := searxng.NewSearXNGError(400, "text/html", "error details here", errBadRequestTest)
 
-	var searxngErr *searxng.SearXNGError
-	if !errors.As(err, &searxngErr) {
+	searxngErr, ok := errors.AsType[*searxng.SearXNGError](err)
+	if !ok {
 		t.Fatalf("expected *SearXNGError, got type %T", err)
 	}
 

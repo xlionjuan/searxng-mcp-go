@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"os/signal"
 	"syscall"
@@ -61,15 +62,13 @@ func buildToolDescription() string {
 // as read-only and open-world, signaling to clients that it does not modify
 // state and returns untrusted external content.
 func newSearchTool(schema json.RawMessage) *mcp.Tool {
-	openWorldHint := true
-
 	return &mcp.Tool{
 		Name:        "search",
 		Description: buildToolDescription(),
 		InputSchema: schema,
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:  true,
-			OpenWorldHint: &openWorldHint,
+			OpenWorldHint: new(true),
 		},
 	}
 }
@@ -143,8 +142,7 @@ func readFirstLine(reader io.Reader, maxBytes int) ([]byte, []byte, error) {
 
 	// The fixed transport bound used by prepareMCPStdin makes this addition
 	// safe. Keep the helper defensive for direct tests and future callers.
-	maxInt := int(^uint(0) >> 1)
-	if maxBytes > maxInt-mcpFirstMessageMaxDelimiterBytes {
+	if maxBytes > math.MaxInt-mcpFirstMessageMaxDelimiterBytes {
 		return nil, nil, errMCPFirstMessageTooLong
 	}
 
@@ -224,7 +222,7 @@ func consumeMCPFirstLineChunk(line, data []byte) ([]byte, []byte, bool) {
 	}
 
 	line = append(line, data[:newline+1]...)
-	leftover := append([]byte(nil), data[newline+1:]...)
+	leftover := bytes.Clone(data[newline+1:])
 
 	return line, leftover, true
 }
@@ -399,7 +397,12 @@ func searchAndBuildResult(ctx context.Context, s searcher, args *searxng.SearchA
 		return mcpErrorResult("Search error: request failed"), nil, nil
 	}
 
-	jsonBytes, _ := json.Marshal(resp) //nolint:errcheck,errchkjson // all concrete types; cannot fail
+	jsonBytes, err := json.Marshal(resp)
+	if err != nil {
+		slog.Error("failed to marshal search response", "error", err)
+
+		return mcpErrorResult("Search error: failed to encode response"), nil, nil
+	}
 
 	return mcpSuccessResult(jsonBytes), nil, nil
 }

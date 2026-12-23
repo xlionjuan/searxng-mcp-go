@@ -90,19 +90,17 @@ func runCLI(t *testing.T, binPath string, env []string, args ...string) (string,
 	cmd.Dir = "."
 
 	out, err := cmd.CombinedOutput()
-
-	var exitErr *exec.ExitError
-
-	switch {
-	case err == nil:
+	if err == nil {
 		return string(out), 0
-	case errors.As(err, &exitErr):
-		return string(out), exitErr.ExitCode()
-	default:
-		t.Fatalf("unexpected error type %T: %v\noutput: %s", err, err, out)
-
-		return "", 0
 	}
+
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+		return string(out), exitErr.ExitCode()
+	}
+
+	t.Fatalf("unexpected error type %T: %v\noutput: %s", err, err, out)
+
+	return "", 0
 }
 
 // TestCLIHelp verifies that --help exits successfully and prints usage text.

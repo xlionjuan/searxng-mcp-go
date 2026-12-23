@@ -52,8 +52,8 @@ func TestValidationExitCode(t *testing.T) {
 		t.Fatal("expected non-zero exit code for validation error, but process exited with 0")
 	}
 
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) {
+	exitErr, ok := errors.AsType[*exec.ExitError](err)
+	if !ok {
 		t.Fatalf("expected ExitError, got %T: %v", err, err)
 	}
 
@@ -94,8 +94,8 @@ func TestMCPExitCode_StdinValidation(t *testing.T) {
 	t.Logf("stderr:\n%s", stderrStr)
 	t.Logf("exit error: %v", err)
 
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) {
+	exitErr, ok := errors.AsType[*exec.ExitError](err)
+	if !ok {
 		t.Fatalf("expected ExitError, got %T: %v", err, err)
 	}
 

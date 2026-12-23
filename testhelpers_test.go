@@ -91,14 +91,19 @@ func newJSONTestServer(tb testing.TB, resp searxng.SearchResponse) *httptest.Ser
 	return newJSONRawTestServer(tb, body)
 }
 
+// writeJSON writes a 200 OK application/json response body in test HTTP handlers.
+func writeJSON(w http.ResponseWriter, body []byte) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body) //nolint:errcheck // test fixture write; failure does not affect test outcome
+}
+
 // newJSONRawTestServer creates an httptest.Server that responds with body on all
 // requests, using the application/json content type.
 func newJSONRawTestServer(tb testing.TB, body []byte) *httptest.Server {
 	tb.Helper()
 
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(body) //nolint:errcheck // test fixture write; failure does not affect test outcome
+		writeJSON(w, body)
 	}))
 }

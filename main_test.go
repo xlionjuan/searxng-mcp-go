@@ -62,8 +62,14 @@ func TestPrintParseError(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // redirects process-global os.Stderr
 func TestMainRoutesParseErrorToStderr(t *testing.T) {
-	t.Parallel()
+	// Call parseArgs first so an early failure does not need stderr teardown.
+	//nolint:dogsled // parseArgs returns 4 values; only error is needed
+	_, _, _, parseErr := parseArgs([]string{"--unknown"})
+	if parseErr == nil {
+		t.Fatal("expected parse error, got nil")
+	}
 
 	// Capture os.Stderr via pipe.
 	stderrR, stderrW, err := os.Pipe()
@@ -71,52 +77,76 @@ func TestMainRoutesParseErrorToStderr(t *testing.T) {
 		t.Fatalf("failed to create stderr pipe: %v", err)
 	}
 
-	oldStderr := os.Stderr
-	os.Stderr = stderrW
+	type pipeReadResult struct {
+		output string
+		err    error
+	}
 
-	readCh := make(chan string)
+	readCh := make(chan pipeReadResult, 1)
 
 	go func() {
 		var buf bytes.Buffer
 
 		_, readErr := buf.ReadFrom(stderrR)
-		if readErr != nil {
-			t.Errorf("failed to read from stderr pipe: %v", readErr)
-		}
+		closeReadErr := stderrR.Close()
 
-		readCh <- buf.String()
+		readCh <- pipeReadResult{output: buf.String(), err: errors.Join(readErr, closeReadErr)}
 	}()
 
-	// Call printParseError with os.Stderr — same routing as main().
-	//nolint:dogsled // parseArgs returns 4 values; only error is needed
-	_, _, _, parseErr := parseArgs([]string{"--unknown"})
-	if parseErr == nil {
-		t.Fatal("expected parse error, got nil")
+	oldStderr := os.Stderr
+	os.Stderr = stderrW
+
+	var (
+		closeOnce sync.Once
+		closeErr  error
+		drained   bool
+	)
+
+	closeWritePipe := func() {
+		closeOnce.Do(func() {
+			closeErr = stderrW.Close()
+		})
 	}
+
+	defer func() {
+		os.Stderr = oldStderr
+
+		closeWritePipe()
+
+		if !drained {
+			<-readCh
+		}
+	}()
 
 	// Capture stdout to verify nothing leaks there.
 	stdout := captureStdout(t, func() {
 		printParseError(parseErr, os.Stderr)
 	})
 
-	err = stderrW.Close()
-	if err != nil {
-		t.Errorf("failed to close stderr pipe: %v", err)
-	}
-
 	os.Stderr = oldStderr
 
-	stderrOutput := <-readCh
+	closeWritePipe()
+
+	if closeErr != nil {
+		t.Errorf("failed to close stderr pipe: %v", closeErr)
+	}
+
+	readRes := <-readCh
+	drained = true
+
+	if readRes.err != nil {
+		t.Errorf("failed to read from stderr pipe: %v", readRes.err)
+	}
 
 	if stdout != "" {
 		t.Error("printParseError should not write to stdout")
 	}
 
-	if !strings.Contains(stderrOutput, "ERROR:") {
+	if !strings.Contains(readRes.output, "ERROR:") {
 		t.Error("stderr should contain error message")
 	}
 
-	if !strings.Contains(stderrOutput, "SearXNG MCP Server") {
+	if !strings.Contains(readRes.output, "SearXNG MCP Server") {
 		t.Error("stderr should contain help text")
 	}
 }
@@ -1369,7 +1399,7 @@ func TestGetConfig(t *testing.T) {
 func TestRegisterFlagsDefaultPinning(t *testing.T) {
 	t.Parallel()
 
-	fs, _ := registerFlags()
+	fs := registerFlags(new(CLIFlags), new(int), new(int), new(time.Duration), new(int))
 
 	timeoutFlag := fs.Lookup("timeout")
 	if timeoutFlag == nil {
@@ -1415,7 +1445,9 @@ func TestRegisterFlagsIntDefaultsParse(t *testing.T) {
 	// Smoke-check the end-to-end registration path: calling registerFlags
 	// must not panic. Today this is a no-op because all int defaults are
 	// valid, but it is the path that would panic on a regression.
-	_, _ = registerFlags()
+	if fs := registerFlags(new(CLIFlags), new(int), new(int), new(time.Duration), new(int)); fs == nil {
+		t.Fatal("registerFlags() returned nil FlagSet")
+	}
 }
 
 func TestRunCLIMode_Success(t *testing.T) {
@@ -1512,11 +1544,7 @@ func TestRunCLIMode_Success(t *testing.T) {
 
 			var server *httptest.Server
 			if tt.rawResp != "" {
-				server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusOK)
-					_, _ = w.Write([]byte(tt.rawResp)) //nolint:errcheck // test fixture write; failure does not affect test outcome
-				}))
+				server = newJSONRawTestServer(t, []byte(tt.rawResp))
 			} else {
 				server = newJSONTestServer(t, tt.resp)
 			}
@@ -1562,20 +1590,13 @@ func TestRunCLIMode_MapsParsedFlagsToSearchRequest(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		parseErr := r.ParseForm()
 
-		form := make(url.Values, len(r.PostForm))
-		for key, values := range r.PostForm {
-			form[key] = append([]string(nil), values...)
-		}
-
 		capturedRequest <- capturedCLIRequest{
 			method:   r.Method,
-			form:     form,
+			form:     r.PostForm.Clone(),
 			parseErr: parseErr,
 		}
 
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(responseBody) //nolint:errcheck // test fixture write; failure is observed by the client
+		writeJSON(w, responseBody)
 	}))
 	defer server.Close()
 
@@ -1883,12 +1904,9 @@ func TestRunCLIMode_TimeoutIsPerRequestNotOverall(t *testing.T) {
 			return
 		}
 
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		//nolint:errcheck // test fixture write best-effort
-		_, _ = w.Write([]byte(
-			`{"query":"test","number_of_results":1,` +
-				`"results":[{"title":"OK","url":"https://example.com","content":"ok","engine":"test"}],` +
+		writeJSON(w, []byte(
+			`{"query":"test","number_of_results":1,`+
+				`"results":[{"title":"OK","url":"https://example.com","content":"ok","engine":"test"}],`+
 				`"suggestions":[]}`,
 		))
 	}))

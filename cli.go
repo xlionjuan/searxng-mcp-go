@@ -99,11 +99,14 @@ func searchParamsHelpLines() string {
 
 // printCLIHelp writes the help message to the given writer.
 func printCLIHelp(w io.Writer) {
-	var sb strings.Builder
-
-	fmt.Fprintf(&sb, cliHelpTemplate, version, searchParamsHelpLines(), searxng.DefaultTimeout, searxng.DefaultMaxRetries)
-
-	_, err := w.Write([]byte(sb.String()))
+	_, err := fmt.Fprintf(
+		w,
+		cliHelpTemplate,
+		version,
+		searchParamsHelpLines(),
+		searxng.DefaultTimeout,
+		searxng.DefaultMaxRetries,
+	)
 	if err != nil {
 		slog.Warn("failed to write help text", "error", err)
 	}

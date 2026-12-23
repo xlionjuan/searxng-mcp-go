@@ -23,7 +23,8 @@ import (
 func TestConcurrentSearches(t *testing.T) {
 	t.Parallel()
 
-	requestCount := int64(0)
+	var requestCount atomic.Int64
+
 	searchResp := searxng.SearchResponse{
 		Results: []searxng.SearchResult{
 			{Title: "Result", URL: "https://example.com/1", Content: "Content", Engine: "google"},
@@ -34,11 +35,8 @@ func TestConcurrentSearches(t *testing.T) {
 	body := mustMarshalJSON(t, searchResp)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		atomic.AddInt64(&requestCount, 1)
-
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(body) //nolint:errcheck // test server write
+		requestCount.Add(1)
+		writeJSON(w, body)
 	}))
 	defer server.Close()
 
@@ -76,8 +74,8 @@ func TestConcurrentSearches(t *testing.T) {
 
 	wg.Wait()
 
-	if requestCount != numGoroutines*queriesPerGoroutine {
-		t.Errorf("Expected %d requests, got %d", numGoroutines*queriesPerGoroutine, requestCount)
+	if got := requestCount.Load(); got != numGoroutines*queriesPerGoroutine {
+		t.Errorf("Expected %d requests, got %d", numGoroutines*queriesPerGoroutine, got)
 	}
 }
 
@@ -85,14 +83,16 @@ func TestConcurrentSearches(t *testing.T) {
 func TestConcurrentContextCancellation(t *testing.T) {
 	t.Parallel()
 
-	requestCount := int64(0)
-	canceledCount := int64(0)
+	var (
+		requestCount  atomic.Int64
+		canceledCount atomic.Int64
+	)
 
 	client := &http.Client{
 		Transport: testhelper.RoundTripperFunc(func(r *http.Request) (*http.Response, error) {
-			atomic.AddInt64(&requestCount, 1)
+			requestCount.Add(1)
 			<-r.Context().Done()
-			atomic.AddInt64(&canceledCount, 1)
+			canceledCount.Add(1)
 
 			return nil, r.Context().Err()
 		}),
@@ -107,9 +107,9 @@ func TestConcurrentContextCancellation(t *testing.T) {
 	const numGoroutines = 10
 
 	var (
-		successCount         int64
-		errorCount           int64
-		contextCanceledCount int64
+		successCount         atomic.Int64
+		errorCount           atomic.Int64
+		contextCanceledCount atomic.Int64
 		unexpectedErrors     []error
 		mu                   sync.Mutex
 	)
@@ -123,10 +123,10 @@ func TestConcurrentContextCancellation(t *testing.T) {
 
 			_, err := testPerformSearch(ctx, t, cfg, &searxng.SearchArgs{Query: "test"})
 			if err != nil {
-				atomic.AddInt64(&errorCount, 1)
+				errorCount.Add(1)
 
 				if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-					atomic.AddInt64(&contextCanceledCount, 1)
+					contextCanceledCount.Add(1)
 
 					return
 				}
@@ -139,31 +139,31 @@ func TestConcurrentContextCancellation(t *testing.T) {
 				return
 			}
 
-			atomic.AddInt64(&successCount, 1)
+			successCount.Add(1)
 		})
 	}
 
 	wg.Wait()
 
-	count := atomic.LoadInt64(&requestCount)
+	count := requestCount.Load()
 	if count == 0 {
 		t.Fatal("expected at least one request to start before cancellation")
 	}
 
-	if atomic.LoadInt64(&canceledCount) == 0 {
+	if canceledCount.Load() == 0 {
 		t.Fatal("expected at least one request context to be canceled")
 	}
 
-	if successCount != 0 {
-		t.Fatalf("successCount = %d, want 0", successCount)
+	if got := successCount.Load(); got != 0 {
+		t.Fatalf("successCount = %d, want 0", got)
 	}
 
-	if errorCount != numGoroutines {
-		t.Fatalf("errorCount = %d, want %d", errorCount, numGoroutines)
+	if got := errorCount.Load(); got != numGoroutines {
+		t.Fatalf("errorCount = %d, want %d", got, numGoroutines)
 	}
 
-	if contextCanceledCount != numGoroutines {
-		t.Fatalf("contextCanceledCount = %d, want %d", contextCanceledCount, numGoroutines)
+	if got := contextCanceledCount.Load(); got != numGoroutines {
+		t.Fatalf("contextCanceledCount = %d, want %d", got, numGoroutines)
 	}
 
 	if len(unexpectedErrors) > 0 {
@@ -222,7 +222,8 @@ func TestChannelDeadlockDetection(t *testing.T) {
 func TestRaceConditionOnSharedState(t *testing.T) {
 	t.Parallel()
 
-	requestCount := int64(0)
+	var requestCount atomic.Int64
+
 	searchResp := searxng.SearchResponse{
 		Results: []searxng.SearchResult{
 			{Title: "Result", URL: "https://example.com/1", Content: "Content", Engine: "google"},
@@ -233,11 +234,8 @@ func TestRaceConditionOnSharedState(t *testing.T) {
 	body := mustMarshalJSON(t, searchResp)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		atomic.AddInt64(&requestCount, 1)
-
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(body) //nolint:errcheck // test server write
+		requestCount.Add(1)
+		writeJSON(w, body)
 	}))
 	defer server.Close()
 
@@ -261,7 +259,7 @@ func TestRaceConditionOnSharedState(t *testing.T) {
 
 	const numGoroutines = 50
 
-	var errorCount int64
+	var errorCount atomic.Int64
 
 	var wg sync.WaitGroup
 
@@ -271,7 +269,7 @@ func TestRaceConditionOnSharedState(t *testing.T) {
 
 			_, err := searcher.Search(t.Context(), &searxng.SearchArgs{Query: "race_test"})
 			if err != nil {
-				atomic.AddInt64(&errorCount, 1)
+				errorCount.Add(1)
 				t.Errorf("Search error: %v", err)
 			}
 		})
@@ -279,11 +277,11 @@ func TestRaceConditionOnSharedState(t *testing.T) {
 
 	wg.Wait()
 
-	if errorCount != 0 {
-		t.Fatalf("errorCount = %d, want 0", errorCount)
+	if got := errorCount.Load(); got != 0 {
+		t.Fatalf("errorCount = %d, want 0", got)
 	}
 
-	if got := atomic.LoadInt64(&requestCount); got != numGoroutines {
+	if got := requestCount.Load(); got != numGoroutines {
 		t.Fatalf("requestCount = %d, want %d", got, numGoroutines)
 	}
 }
@@ -305,14 +303,14 @@ func mustRecvOrFail(t *testing.T, ch <-chan struct{}, timeout time.Duration, msg
 // transport is active, then blocks until the request context is canceled. When the target
 // number of concurrent requests are all waiting, it closes allRequestsEntered.
 func newBlockingTransport(
-	requestCount *int64,
+	requestCount *atomic.Int64,
 	numGoroutines int64,
 	allRequestsEntered chan struct{},
 ) http.RoundTripper {
 	var closeOnce sync.Once
 
 	return testhelper.RoundTripperFunc(func(r *http.Request) (*http.Response, error) {
-		if atomic.AddInt64(requestCount, 1) == numGoroutines {
+		if requestCount.Add(1) == numGoroutines {
 			closeOnce.Do(func() {
 				close(allRequestsEntered)
 			})
@@ -333,10 +331,13 @@ func TestGracefulShutdownWithContextCancel(t *testing.T) {
 
 	const numGoroutines = 20
 
-	requestCount := int64(0)
-	sentCount := int64(0)
-	successCount := int64(0)
-	canceledCount := int64(0)
+	var (
+		requestCount  atomic.Int64
+		sentCount     atomic.Int64
+		successCount  atomic.Int64
+		canceledCount atomic.Int64
+	)
+
 	allRequestsEntered := make(chan struct{})
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -355,12 +356,12 @@ func TestGracefulShutdownWithContextCancel(t *testing.T) {
 
 	for range numGoroutines {
 		wg.Go(func() {
-			atomic.AddInt64(&sentCount, 1)
+			sentCount.Add(1)
 
 			_, err := testPerformSearch(ctx, t, cfg, &searxng.SearchArgs{Query: "test"})
 			if err != nil {
 				if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-					atomic.AddInt64(&canceledCount, 1)
+					canceledCount.Add(1)
 
 					return
 				}
@@ -370,7 +371,7 @@ func TestGracefulShutdownWithContextCancel(t *testing.T) {
 				return
 			}
 
-			atomic.AddInt64(&successCount, 1)
+			successCount.Add(1)
 		})
 	}
 
@@ -387,10 +388,10 @@ func TestGracefulShutdownWithContextCancel(t *testing.T) {
 
 	mustRecvOrFail(t, done, 5*time.Second, "goroutines to finish")
 
-	reqCount := atomic.LoadInt64(&requestCount)
-	sent := atomic.LoadInt64(&sentCount)
-	success := atomic.LoadInt64(&successCount)
-	canceled := atomic.LoadInt64(&canceledCount)
+	reqCount := requestCount.Load()
+	sent := sentCount.Load()
+	success := successCount.Load()
+	canceled := canceledCount.Load()
 	compCount := success + canceled
 
 	if sent != numGoroutines {
@@ -473,8 +474,8 @@ func TestConcurrentValidationAndSearch(t *testing.T) {
 	const numGoroutines = 50
 
 	var (
-		validationErrors int64
-		searchErrors     int64
+		validationErrors atomic.Int64
+		searchErrors     atomic.Int64
 	)
 
 	var wg sync.WaitGroup
@@ -490,7 +491,7 @@ func TestConcurrentValidationAndSearch(t *testing.T) {
 
 			_, err := searxng.ValidateSearchArgs(args)
 			if err != nil {
-				atomic.AddInt64(&validationErrors, 1)
+				validationErrors.Add(1)
 				t.Errorf("unexpected validation error: %v", err)
 			}
 		})
@@ -501,7 +502,7 @@ func TestConcurrentValidationAndSearch(t *testing.T) {
 		wg.Go(func() {
 			_, err := searcher.Search(t.Context(), &searxng.SearchArgs{Query: "test"})
 			if err != nil {
-				atomic.AddInt64(&searchErrors, 1)
+				searchErrors.Add(1)
 				t.Errorf("search error: %v", err)
 			}
 		})
@@ -509,12 +510,12 @@ func TestConcurrentValidationAndSearch(t *testing.T) {
 
 	wg.Wait()
 
-	if validationErrors != 0 {
-		t.Fatalf("validationErrors = %d, want 0", validationErrors)
+	if got := validationErrors.Load(); got != 0 {
+		t.Fatalf("validationErrors = %d, want 0", got)
 	}
 
-	if searchErrors != 0 {
-		t.Fatalf("searchErrors = %d, want 0", searchErrors)
+	if got := searchErrors.Load(); got != 0 {
+		t.Fatalf("searchErrors = %d, want 0", got)
 	}
 }
 
@@ -540,9 +541,7 @@ func TestSearchCloseDuringInFlightSearch(t *testing.T) {
 
 		<-release
 
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(body) //nolint:errcheck // test server write
+		writeJSON(w, body)
 	}))
 	defer server.Close()
 	defer close(release)

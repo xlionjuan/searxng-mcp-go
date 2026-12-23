@@ -1,8 +1,8 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,9 +18,11 @@ import (
 func TestCLIHelpTimeoutDefaultDerivesFromConstant(t *testing.T) {
 	t.Parallel()
 
-	output := captureStdout(t, func() {
-		printCLIHelp(os.Stdout)
-	})
+	var buf bytes.Buffer
+
+	printCLIHelp(&buf)
+
+	output := buf.String()
 
 	wantSubstr := "[default: " + searxng.DefaultTimeout.String() + "]"
 	if !strings.Contains(output, wantSubstr) {
@@ -43,9 +45,11 @@ func TestCLIHelpTimeoutDefaultDerivesFromConstant(t *testing.T) {
 func TestCLIHelpMaxRetriesDefaultDerivesFromConstant(t *testing.T) {
 	t.Parallel()
 
-	output := captureStdout(t, func() {
-		printCLIHelp(os.Stdout)
-	})
+	var buf bytes.Buffer
+
+	printCLIHelp(&buf)
+
+	output := buf.String()
 
 	wantSubstr := "[default: " + strconv.Itoa(searxng.DefaultMaxRetries) + "]"
 	if !strings.Contains(output, wantSubstr) {
@@ -59,34 +63,6 @@ func TestCLIHelpMaxRetriesDefaultDerivesFromConstant(t *testing.T) {
 	}
 }
 
-// TestCLIHelpNoStaleDefaultLiterals is a coarse smoke test that the CLI
-// help no longer contains the previously hardcoded "[default: 8s]" and
-// "[default: 5]" markers, as long as the underlying constants equal those
-// values. If a future refactor reintroduces a hardcoded literal, the
-// finer-grained TestCLIHelp*DefaultDerivesFromConstant tests above
-// catch the divergence at the constant level.
-func TestCLIHelpNoStaleDefaultLiterals(t *testing.T) {
-	t.Parallel()
-
-	output := captureStdout(t, func() {
-		printCLIHelp(os.Stdout)
-	})
-
-	// Both derived and hardcoded forms happen to match when the
-	// constants equal 8s/5; this test is a no-op in that case. The
-	// point is to fail loudly if the literal reappears next to a
-	// different constant value.
-	if searxng.DefaultTimeout.String() != "8s" &&
-		strings.Contains(output, "[default: 8s]") {
-		t.Errorf("CLI help contains stale \"[default: 8s]\" marker")
-	}
-
-	if searxng.DefaultMaxRetries != 5 &&
-		strings.Contains(output, "[default: 5]") {
-		t.Errorf("CLI help contains stale \"[default: 5]\" marker")
-	}
-}
-
 // TestCLIHelpLimitHelpTextMatchesBounds guards the limit CLIHelp text in
 // the SearchParams table. The text is built from MinResultLimit,
 // MaxResultLimit, and DefaultResultLimit at table-init time, so this test
@@ -95,9 +71,11 @@ func TestCLIHelpNoStaleDefaultLiterals(t *testing.T) {
 func TestCLIHelpLimitHelpTextMatchesBounds(t *testing.T) {
 	t.Parallel()
 
-	output := captureStdout(t, func() {
-		printCLIHelp(os.Stdout)
-	})
+	var buf bytes.Buffer
+
+	printCLIHelp(&buf)
+
+	output := buf.String()
 
 	wantDefaultStr := "[default: " + strconv.Itoa(searxng.DefaultResultLimit) + "]"
 	if !strings.Contains(output, wantDefaultStr) {
@@ -119,27 +97,7 @@ func TestCLIHelpLimitHelpTextMatchesBounds(t *testing.T) {
 func TestMCPSearchSchemaLimitDefaultDerivesFromConstant(t *testing.T) {
 	t.Parallel()
 
-	data, err := buildSearchSchema()
-	if err != nil {
-		t.Fatalf("buildSearchSchema() error = %v", err)
-	}
-
-	var schema map[string]any
-
-	err = json.Unmarshal(data, &schema)
-	if err != nil {
-		t.Fatalf("failed to parse schema: %v", err)
-	}
-
-	props, ok := schema["properties"].(map[string]any)
-	if !ok {
-		t.Fatalf("schema properties has unexpected type %T", schema["properties"])
-	}
-
-	rawLimit, ok := props["limit"].(map[string]any)
-	if !ok {
-		t.Fatal("schema missing limit property")
-	}
+	rawLimit := requireSearchSchemaProp(t, "limit")
 
 	desc, ok := rawLimit["description"].(string)
 	if !ok {
@@ -165,27 +123,7 @@ func TestMCPSearchSchemaLimitDefaultDerivesFromConstant(t *testing.T) {
 func TestMCPSearchSchemaSafeSearchDerivesFromConstant(t *testing.T) {
 	t.Parallel()
 
-	data, err := buildSearchSchema()
-	if err != nil {
-		t.Fatalf("buildSearchSchema() error = %v", err)
-	}
-
-	var schema map[string]any
-
-	err = json.Unmarshal(data, &schema)
-	if err != nil {
-		t.Fatalf("failed to parse schema: %v", err)
-	}
-
-	props, ok := schema["properties"].(map[string]any)
-	if !ok {
-		t.Fatalf("schema properties has unexpected type %T", schema["properties"])
-	}
-
-	raw, ok := props["safesearch"].(map[string]any)
-	if !ok {
-		t.Fatal("schema missing safesearch property")
-	}
+	raw := requireSearchSchemaProp(t, "safesearch")
 
 	verifyJSONNumber(t, raw, "minimum", float64(searxng.MinSafeSearch))
 	verifyJSONNumber(t, raw, "maximum", float64(searxng.MaxSafeSearch))
@@ -197,27 +135,7 @@ func TestMCPSearchSchemaSafeSearchDerivesFromConstant(t *testing.T) {
 func TestMCPSearchSchemaPagenoDerivesFromConstant(t *testing.T) {
 	t.Parallel()
 
-	data, err := buildSearchSchema()
-	if err != nil {
-		t.Fatalf("buildSearchSchema() error = %v", err)
-	}
-
-	var schema map[string]any
-
-	err = json.Unmarshal(data, &schema)
-	if err != nil {
-		t.Fatalf("failed to parse schema: %v", err)
-	}
-
-	props, ok := schema["properties"].(map[string]any)
-	if !ok {
-		t.Fatalf("schema properties has unexpected type %T", schema["properties"])
-	}
-
-	raw, ok := props["pageno"].(map[string]any)
-	if !ok {
-		t.Fatal("schema missing pageno property")
-	}
+	raw := requireSearchSchemaProp(t, "pageno")
 
 	verifyJSONNumber(t, raw, "minimum", float64(searxng.MinPageno))
 	verifyJSONNumber(t, raw, "default", float64(searxng.MinPageno))
@@ -229,27 +147,7 @@ func TestMCPSearchSchemaPagenoDerivesFromConstant(t *testing.T) {
 func TestMCPSearchSchemaLanguageLengthDerivesFromConstant(t *testing.T) {
 	t.Parallel()
 
-	data, err := buildSearchSchema()
-	if err != nil {
-		t.Fatalf("buildSearchSchema() error = %v", err)
-	}
-
-	var schema map[string]any
-
-	err = json.Unmarshal(data, &schema)
-	if err != nil {
-		t.Fatalf("failed to parse schema: %v", err)
-	}
-
-	props, ok := schema["properties"].(map[string]any)
-	if !ok {
-		t.Fatalf("schema properties has unexpected type %T", schema["properties"])
-	}
-
-	rawLanguage, ok := props["language"].(map[string]any)
-	if !ok {
-		t.Fatal("schema missing language property")
-	}
+	rawLanguage := requireSearchSchemaProp(t, "language")
 
 	verifyJSONNumber(t, rawLanguage, "maxLength", float64(searxng.MaxLanguageLength))
 
@@ -269,9 +167,11 @@ func TestMCPSearchSchemaLanguageLengthDerivesFromConstant(t *testing.T) {
 func TestCLIHelpLanguageLengthDerivesFromConstant(t *testing.T) {
 	t.Parallel()
 
-	output := captureStdout(t, func() {
-		printCLIHelp(os.Stdout)
-	})
+	var buf bytes.Buffer
+
+	printCLIHelp(&buf)
+
+	output := buf.String()
 
 	want := "[max " + strconv.Itoa(searxng.MaxLanguageLength) + " runes]"
 	if !strings.Contains(output, want) {
@@ -307,27 +207,7 @@ func TestParseArgsDefaultLimitMatchesConstant(t *testing.T) {
 func TestMCPSearchSchemaTimeRangeEnumDerivesFromConstant(t *testing.T) {
 	t.Parallel()
 
-	data, err := buildSearchSchema()
-	if err != nil {
-		t.Fatalf("buildSearchSchema() error = %v", err)
-	}
-
-	var schema map[string]any
-
-	err = json.Unmarshal(data, &schema)
-	if err != nil {
-		t.Fatalf("failed to parse schema: %v", err)
-	}
-
-	props, ok := schema["properties"].(map[string]any)
-	if !ok {
-		t.Fatalf("schema properties has unexpected type %T", schema["properties"])
-	}
-
-	raw, ok := props["time_range"].(map[string]any)
-	if !ok {
-		t.Fatal("schema missing time_range property")
-	}
+	raw := requireSearchSchemaProp(t, "time_range")
 
 	rawEnum, ok := raw["enum"].([]any)
 	if !ok {
@@ -347,6 +227,36 @@ func TestMCPSearchSchemaTimeRangeEnumDerivesFromConstant(t *testing.T) {
 				i, rawEnum[i], v, rawEnum, want)
 		}
 	}
+}
+
+// requireSearchSchemaProp builds and parses the MCP search input schema and
+// returns the named property object, failing the test if any step fails.
+func requireSearchSchemaProp(t *testing.T, name string) map[string]any {
+	t.Helper()
+
+	data, err := buildSearchSchema()
+	if err != nil {
+		t.Fatalf("buildSearchSchema() error = %v", err)
+	}
+
+	var schema map[string]any
+
+	err = json.Unmarshal(data, &schema)
+	if err != nil {
+		t.Fatalf("failed to parse schema: %v", err)
+	}
+
+	props, ok := schema["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("schema properties has unexpected type %T", schema["properties"])
+	}
+
+	prop, ok := props[name].(map[string]any)
+	if !ok {
+		t.Fatalf("schema missing %s property", name)
+	}
+
+	return prop
 }
 
 // verifyJSONNumber checks that the named field in raw is a JSON number

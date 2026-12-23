@@ -48,8 +48,8 @@ func TestSearch_DNSFailure(t *testing.T) {
 	}
 
 	// Verify error is wrapped with context (not just a sentinel error)
-	var searxngErr *searxng.SearXNGError
-	if !errors.As(err, &searxngErr) {
+	searxngErr, ok := errors.AsType[*searxng.SearXNGError](err)
+	if !ok {
 		t.Errorf("expected *searxng.SearXNGError, got type %T: %v", err, err)
 	}
 
@@ -88,8 +88,8 @@ func TestSearch_ConnectionRefused(t *testing.T) {
 	}
 
 	// Verify error is wrapped with context
-	var searxngErr *searxng.SearXNGError
-	if !errors.As(err, &searxngErr) {
+	searxngErr, ok := errors.AsType[*searxng.SearXNGError](err)
+	if !ok {
 		t.Errorf("expected *searxng.SearXNGError, got type %T: %v", err, err)
 	}
 
@@ -178,8 +178,8 @@ func TestSearch_UnexpectedContentType(t *testing.T) {
 		t.Fatal("expected error for unexpected content type, got nil")
 	}
 
-	var searxngErr *searxng.SearXNGError
-	if !errors.As(err, &searxngErr) {
+	searxngErr, ok := errors.AsType[*searxng.SearXNGError](err)
+	if !ok {
 		t.Errorf("expected *searxng.SearXNGError, got type %T: %v", err, err)
 
 		return
@@ -222,8 +222,8 @@ func TestSearch_EmptyHTMLBody(t *testing.T) {
 		t.Fatal("expected error, got nil")
 	}
 
-	var htmlErr *searxng.HTMLResponseError
-	if !errors.As(err, &htmlErr) {
+	htmlErr, ok := errors.AsType[*searxng.HTMLResponseError](err)
+	if !ok {
 		t.Fatalf("expected *HTMLResponseError, got %T", err)
 	}
 
@@ -345,8 +345,8 @@ func TestSearch_UnsupportedBodySizes(t *testing.T) {
 			t.Fatal("expected error, got nil")
 		}
 
-		var searxngErr *searxng.SearXNGError
-		if !errors.As(err, &searxngErr) {
+		searxngErr, ok := errors.AsType[*searxng.SearXNGError](err)
+		if !ok {
 			t.Fatalf("expected *SearXNGError, got %T", err)
 		}
 
@@ -404,8 +404,8 @@ func TestSearch_UnsupportedBodySizes(t *testing.T) {
 			t.Fatal("expected error, got nil")
 		}
 
-		var searxngErr *searxng.SearXNGError
-		if !errors.As(err, &searxngErr) {
+		searxngErr, ok := errors.AsType[*searxng.SearXNGError](err)
+		if !ok {
 			t.Fatalf("expected *SearXNGError, got %T", err)
 		}
 
@@ -428,11 +428,7 @@ func TestSearch_MalformedJSON_Truncated(t *testing.T) {
 
 	truncatedJSON := []byte(`{"results": [{"title": "test",`)
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(truncatedJSON) //nolint:errcheck // test fixture write; failure does not affect test outcome
-	}))
+	server := newJSONRawTestServer(t, truncatedJSON)
 	defer server.Close()
 
 	cfg := &searxng.Config{
@@ -460,11 +456,7 @@ func TestSearch_WrongJSONType(t *testing.T) {
 	// because "results" is expected to be an array, not a string
 	wrongTypeJSON := []byte(`{"results": "not an array", "number_of_results": "not a number"}`)
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(wrongTypeJSON) //nolint:errcheck // test fixture write; failure does not affect test outcome
-	}))
+	server := newJSONRawTestServer(t, wrongTypeJSON)
 	defer server.Close()
 
 	cfg := &searxng.Config{
@@ -492,11 +484,7 @@ func TestSearch_TrailingGarbage(t *testing.T) {
 	// Valid JSON followed by garbage
 	garbageJSON := []byte(`{"results":[],"number_of_results":0,"query":"test"}TRAILING GARBAGE`)
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(garbageJSON) //nolint:errcheck // test fixture write; failure does not affect test outcome
-	}))
+	server := newJSONRawTestServer(t, garbageJSON)
 	defer server.Close()
 
 	cfg := &searxng.Config{
@@ -682,8 +670,8 @@ func TestSearch_HTTPStatusErrors(t *testing.T) {
 				t.Errorf("error %q does not contain %q", err.Error(), tc.wantContains)
 			}
 
-			var searxngErr *searxng.SearXNGError
-			if !errors.As(err, &searxngErr) {
+			searxngErr, ok := errors.AsType[*searxng.SearXNGError](err)
+			if !ok {
 				t.Fatalf("expected *searxng.SearXNGError, got type %T", err)
 			}
 
@@ -717,8 +705,8 @@ func TestSearch_RedirectStatus(t *testing.T) {
 		t.Fatal("expected redirect error, got nil")
 	}
 
-	var searxngErr *searxng.SearXNGError
-	if !errors.As(err, &searxngErr) {
+	searxngErr, ok := errors.AsType[*searxng.SearXNGError](err)
+	if !ok {
 		t.Fatalf("expected *searxng.SearXNGError, got %T", err)
 	}
 
@@ -758,9 +746,7 @@ func TestSearch_CustomHTTPClientSameHostRedirectAllowed(t *testing.T) {
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/search/redirected" {
-			w.Header().Set("Content-Type", "application/json")
-			//nolint:errcheck // test fixture write best-effort
-			_, _ = w.Write([]byte(`{"query":"test","number_of_results":1,` +
+			writeJSON(w, []byte(`{"query":"test","number_of_results":1,`+
 				`"results":[{"title":"x","url":"https://x"}],"suggestions":[]}`))
 
 			return
@@ -855,8 +841,8 @@ func TestSearch_ConnectionResetMidResponse(t *testing.T) {
 		t.Fatal("expected connection reset error, got nil")
 	}
 
-	var searxngErr *searxng.SearXNGError
-	if !errors.As(err, &searxngErr) {
+	searxngErr, ok := errors.AsType[*searxng.SearXNGError](err)
+	if !ok {
 		t.Fatalf("expected *searxng.SearXNGError, got %T", err)
 	}
 
@@ -989,9 +975,7 @@ func TestSearch_RedirectMethodPreservation(t *testing.T) {
 					redirectReached = true
 					redirectedMethod = r.Method
 
-					w.Header().Set("Content-Type", "application/json")
-					//nolint:errcheck // test fixture write best-effort
-					_, _ = w.Write([]byte(`{"query":"test","number_of_results":1,` +
+					writeJSON(w, []byte(`{"query":"test","number_of_results":1,`+
 						`"results":[{"title":"x","url":"https://x"}],"suggestions":[]}`))
 
 					return

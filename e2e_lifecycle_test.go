@@ -469,9 +469,8 @@ func assertAcceptableExitCode(
 		return
 	}
 
-	var exitErr *exec.ExitError
-
-	if !errors.As(waitErr, &exitErr) {
+	exitErr, ok := errors.AsType[*exec.ExitError](waitErr)
+	if !ok {
 		t.Fatalf("unexpected wait error after %s: %v\nstderr:\n%s", label, waitErr, stderr.String())
 	}
 

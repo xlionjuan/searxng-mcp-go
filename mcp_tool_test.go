@@ -43,9 +43,7 @@ func mockSearXNGHandler(tb testing.TB) http.HandlerFunc {
 	})
 
 	return func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(body) //nolint:errcheck // test fixture write; failure does not affect test outcome
+		writeJSON(w, body)
 	}
 }
 

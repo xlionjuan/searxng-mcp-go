@@ -298,19 +298,14 @@ func TestSearch_RequestParameters(t *testing.T) {
 				if r.Method == http.MethodPost {
 					_ = r.ParseForm() //nolint:errcheck // test reads form best-effort; failure does not affect test outcome
 
-					params = make(url.Values, len(r.PostForm))
-					for key, values := range r.PostForm {
-						params[key] = append([]string(nil), values...)
-					}
+					params = r.PostForm.Clone()
 				} else {
 					params = r.URL.Query()
 				}
 
 				capturedParams <- params
 
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write(body) //nolint:errcheck // test fixture write; failure does not affect test outcome
+				writeJSON(w, body)
 			}))
 			defer server.Close()
 
@@ -366,9 +361,7 @@ func TestSearch_SearchPathNormalization(t *testing.T) {
 				}
 				body := mustMarshalJSON(t, searchResp)
 
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write(body) //nolint:errcheck // test fixture write; failure does not affect test outcome
+				writeJSON(w, body)
 			}))
 			defer server.Close()
 
@@ -408,9 +401,7 @@ func TestSearch_QueryEncoding(t *testing.T) {
 		}
 		body := mustMarshalJSON(t, searchResp)
 
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(body) //nolint:errcheck // test fixture write; failure does not affect test outcome
+		writeJSON(w, body)
 	}))
 	defer server.Close()
 
@@ -636,8 +627,8 @@ func TestSearch_POSTtoGETFallback(t *testing.T) {
 				t.Error("POST request had query params in URI - query should only be in body")
 			}
 
-			var se *searxng.SearXNGError
-			if !errors.As(err, &se) {
+			se, ok := errors.AsType[*searxng.SearXNGError](err)
+			if !ok {
 				t.Fatalf("error type = %T, want *searxng.SearXNGError", err)
 			}
 
@@ -682,9 +673,7 @@ func TestSearch_POSTtoGETFallback(t *testing.T) {
 				if r.Method == http.MethodGet {
 					getReq = r
 
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusOK)
-					_, _ = w.Write(body) //nolint:errcheck // test fixture write; failure does not affect test outcome
+					writeJSON(w, body)
 
 					return
 				}
@@ -951,9 +940,8 @@ func TestSearch_BrowserHeaders(t *testing.T) {
 
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			capturedHeaders = r.Header
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(body) //nolint:errcheck // test fixture write; failure does not affect test outcome
+
+			writeJSON(w, body)
 		}))
 		defer server.Close()
 
@@ -987,9 +975,8 @@ func TestSearch_BrowserHeaders(t *testing.T) {
 			}
 
 			capturedHeaders = r.Header
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(body) //nolint:errcheck // test fixture write; failure does not affect test outcome
+
+			writeJSON(w, body)
 		}))
 		defer server.Close()
 

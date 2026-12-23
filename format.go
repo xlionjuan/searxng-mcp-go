@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -10,7 +9,31 @@ import (
 	"searxng-mcp-go/internal/searxng"
 )
 
-const noResultsFound = "No results found."
+const (
+	resultsPrefix         = "=== Web Search Results ===\nWarning: " + searxng.ExternalContentWarning + "\n\n"
+	noResultsFound        = "No results found."
+	emptyResultsFormatted = resultsPrefix + noResultsFound
+	hexLower              = "0123456789abcdef"
+)
+
+// isUnsafeASCIIControl reports whether an ASCII byte must be escaped by
+// sanitizeTerminalControl. Tabs and newlines are preserved.
+func isUnsafeASCIIControl(ch byte) bool {
+	return (ch < 0x20 && ch != '\t' && ch != '\n') || ch == 0x7F
+}
+
+// writeHexEscape appends the lowercase \xNN escape sequence for val to buf
+// without fmt formatting overhead.
+func writeHexEscape(buf *strings.Builder, val byte) {
+	const (
+		nibbleShift = 4
+		nibbleMask  = 0x0F
+	)
+
+	buf.WriteString(`\x`)
+	buf.WriteByte(hexLower[val>>nibbleShift])
+	buf.WriteByte(hexLower[val&nibbleMask])
+}
 
 // sanitizeTerminalControl replaces C0 control bytes, DEL, and C1 control
 // codepoints (other than the common whitespace \t and \n) with visible
@@ -26,7 +49,8 @@ const noResultsFound = "No results found."
 // layer preserves the structured data model and avoids changing
 // JSON-mode behavior.
 func sanitizeTerminalControl(str string) string {
-	if !hasUnsafeControlBytes(str) {
+	firstUnsafe := firstUnsafeControlIndex(str)
+	if firstUnsafe < 0 {
 		return str
 	}
 
@@ -35,17 +59,18 @@ func sanitizeTerminalControl(str string) string {
 	var buf strings.Builder
 
 	buf.Grow(len(str) + rewriteReserve)
+	buf.WriteString(str[:firstUnsafe])
 
-	for idx := 0; idx < len(str); {
+	cleanStart := firstUnsafe
+
+	for idx := firstUnsafe; idx < len(str); {
 		ch := str[idx]
 		if ch < utf8.RuneSelf {
-			switch {
-			case ch == '\t' || ch == '\n':
-				buf.WriteByte(ch)
-			case ch < 0x20 || ch == 0x7F:
-				fmt.Fprintf(&buf, `\x%02x`, ch)
-			default:
-				buf.WriteByte(ch)
+			if isUnsafeASCIIControl(ch) {
+				buf.WriteString(str[cleanStart:idx])
+				writeHexEscape(&buf, ch)
+
+				cleanStart = idx + 1
 			}
 
 			idx++
@@ -54,36 +79,43 @@ func sanitizeTerminalControl(str string) string {
 		}
 
 		rn, size := utf8.DecodeRuneInString(str[idx:])
-		if rn == utf8.RuneError && size == 1 {
-			fmt.Fprintf(&buf, `\x%02x`, ch)
 
+		switch {
+		case rn == utf8.RuneError && size == 1:
+			buf.WriteString(str[cleanStart:idx])
+			writeHexEscape(&buf, ch)
+
+			cleanStart = idx + 1
 			idx++
+		case rn >= 0x80 && rn <= 0x9F:
+			buf.WriteString(str[cleanStart:idx])
+			writeHexEscape(&buf, byte(rn))
 
-			continue
+			idx += size
+			cleanStart = idx
+		default:
+			idx += size
 		}
+	}
 
-		if rn >= 0x80 && rn <= 0x9F {
-			fmt.Fprintf(&buf, `\x%02x`, rn)
-		} else {
-			buf.WriteRune(rn)
-		}
-
-		idx += size
+	if cleanStart < len(str) {
+		buf.WriteString(str[cleanStart:])
 	}
 
 	return buf.String()
 }
 
-// hasUnsafeControlBytes reports whether s contains any byte or codepoint
-// that sanitizeTerminalControl would rewrite. It is a fast-path scan that
-// lets the common (clean) case return the original string without
-// allocating a new buffer.
-func hasUnsafeControlBytes(str string) bool {
+// firstUnsafeControlIndex returns the byte offset of the first byte or
+// codepoint in str that sanitizeTerminalControl would rewrite, or -1 if str
+// is already safe. This fast-path scan lets the common (clean) case return the
+// original string without allocating, and lets dirty inputs copy their clean
+// prefix in one chunk.
+func firstUnsafeControlIndex(str string) int {
 	for idx := 0; idx < len(str); {
-		b := str[idx]
-		if b < utf8.RuneSelf {
-			if (b < 0x20 && b != '\t' && b != '\n') || b == 0x7F {
-				return true
+		ch := str[idx]
+		if ch < utf8.RuneSelf {
+			if isUnsafeASCIIControl(ch) {
+				return idx
 			}
 
 			idx++
@@ -92,18 +124,14 @@ func hasUnsafeControlBytes(str string) bool {
 		}
 
 		rn, size := utf8.DecodeRuneInString(str[idx:])
-		if rn == utf8.RuneError && size == 1 {
-			return true
-		}
-
-		if rn >= 0x80 && rn <= 0x9F {
-			return true
+		if (rn == utf8.RuneError && size == 1) || (rn >= 0x80 && rn <= 0x9F) {
+			return idx
 		}
 
 		idx += size
 	}
 
-	return false
+	return -1
 }
 
 // ============================================================================
@@ -294,26 +322,67 @@ func logUnresponsiveEngines(logger *slog.Logger, resp *searxng.SearchResponse) {
 	}
 }
 
+// estimateFormattedSize computes a preallocation size for formatResults based
+// on the actual lengths of answers, infoboxes, results, and suggestions.
+func estimateFormattedSize(resp *searxng.SearchResponse) int {
+	const (
+		baseOverhead             = 128
+		answerItemOverhead       = 24
+		infoboxItemOverhead      = 32
+		infoboxSubItemOverhead   = 12
+		resultItemOverhead       = 64
+		suggestionItemOverhead   = 8
+		maxEstimatedContentBytes = searxng.MaxContentRunes * utf8.UTFMax
+	)
+
+	total := len(resultsPrefix) + baseOverhead + len(resp.Query)
+
+	for _, ans := range resp.Answers {
+		total += answerItemOverhead + len(ans.Answer) + len(ans.Engine)
+	}
+
+	for _, ib := range resp.Infoboxes {
+		total += infoboxItemOverhead + len(ib.Infobox) + min(len(ib.Content), maxEstimatedContentBytes)
+
+		for _, attr := range ib.Attributes {
+			total += infoboxSubItemOverhead + len(attr.Label) + len(attr.Value)
+		}
+
+		for _, link := range ib.URLs {
+			total += infoboxSubItemOverhead + len(link.Title) + len(link.URL)
+		}
+	}
+
+	for _, res := range resp.Results {
+		total += resultItemOverhead + len(res.Title) + len(res.URL) +
+			min(len(res.Content), maxEstimatedContentBytes) + len(res.Engine)
+
+		if res.PublishedDate != nil {
+			total += len(*res.PublishedDate)
+		}
+	}
+
+	for _, sug := range resp.Suggestions {
+		total += suggestionItemOverhead + len(sug)
+	}
+
+	return total
+}
+
 // formatResults formats search results as a readable string.
 func formatResults(resp *searxng.SearchResponse) string {
-	prefix := "=== Web Search Results ===\nWarning: " + searxng.ExternalContentWarning + "\n\n"
-
 	if resp == nil {
-		return prefix + noResultsFound
+		return emptyResultsFormatted
 	}
 
 	if len(resp.Results) == 0 && len(resp.Infoboxes) == 0 && len(resp.Answers) == 0 && len(resp.Suggestions) == 0 {
-		return prefix + noResultsFound
+		return emptyResultsFormatted
 	}
 
 	var buf strings.Builder
 
-	estimate := len(resp.Query) + len(resp.Results)*searxng.ResultSizeEstimate
-	if estimate > 0 {
-		buf.Grow(estimate)
-	}
-
-	buf.WriteString(prefix)
+	buf.Grow(estimateFormattedSize(resp))
+	buf.WriteString(resultsPrefix)
 
 	writeAnswers(&buf, resp.Answers)
 	writeInfoboxes(&buf, resp.Infoboxes)

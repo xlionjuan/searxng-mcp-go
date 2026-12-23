@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -41,10 +42,12 @@ const (
 	exitCodeMCPError = 2
 )
 
-// CLI flag names that are referenced both at registration time
-// (registerFlags) and by the data-driven config table (configSources), so the
-// flag name is single-sourced instead of a duplicated literal.
+// CLI flag names that are referenced in multiple places (registration,
+// fs.Visit optional-field detection, and the data-driven config table) so
+// each flag name is single-sourced instead of a duplicated literal.
 const (
+	flagNamePageno           = "pageno"
+	flagNameLimit            = "limit"
 	flagNameTimeout          = "timeout"
 	flagNameMaxRetries       = "max-retries"
 	flagNameAllowGETFallback = "allow-get-fallback"
@@ -81,29 +84,22 @@ type CLIFlags struct {
 	AllowGETFallbackExplicit bool
 }
 
-type registeredFlags struct {
-	jsonOut          *bool
-	help             *bool
-	version          *bool
-	searxngURL       *string
-	debug            *bool
-	timeout          *time.Duration
-	maxRetries       *int
-	allowGETFallback *bool
-	// Search parameters are registered generically from the shared
-	// searxng.SearchParams table and stored in searchFlags. Each value is
-	// either *string or *int matching the ParamDef.GoType.
-	searchFlags map[string]any
-}
-
 // parseArgs parses command-line arguments and returns the mode, flags, and positional arguments.
 // Any supplied arguments route the process into CLI mode; otherwise the server runs in MCP mode.
 // Flags are accepted anywhere before or after positional args, matching the current CLI behavior.
 func parseArgs(args []string) (bool, *CLIFlags, []string, error) {
+	var (
+		flags      CLIFlags
+		pageno     int
+		limit      int
+		timeout    time.Duration
+		maxRetries int
+	)
+
 	// Build the FlagSet first so we can use Lookup to determine whether a
 	// flag takes a value (via the IsBoolFlag interface) during the
 	// interleaved scan, avoiding the need to hard-code a parallel map.
-	fs, registered := registerFlags()
+	fs := registerFlags(&flags, &pageno, &limit, &timeout, &maxRetries)
 	flagArgs, positionalArgs := extractPositionalArgs(args, fs)
 
 	err := fs.Parse(flagArgs)
@@ -111,203 +107,116 @@ func parseArgs(args []string) (bool, *CLIFlags, []string, error) {
 		return false, nil, nil, fmt.Errorf("%w: %w", errArgumentParseFailed, err)
 	}
 
-	// Use flag.Visit with a symmetric data-driven pattern to populate *T
-	// optional fields. Only flags that were explicitly set get a non-nil
-	// pointer; unset flags remain nil so downstream code (getConfig) can
-	// distinguish "not provided" from "provided-but-equal-to-default".
-	opts := collectOptionalFlags(registered, fs)
-
-	searchVals, err := collectSearchFlagValues(registered)
-	if err != nil {
-		return false, nil, nil, err
-	}
-
-	limitPtr := opts.limit
-	if limitPtr == nil {
-		defaultLimit := searxng.DefaultResultLimit
-		limitPtr = &defaultLimit
-	}
-
-	flags := CLIFlags{
-		Query:                    searchVals.query,
-		JSON:                     *registered.jsonOut,
-		Help:                     *registered.help,
-		Version:                  *registered.version,
-		SearXNGURL:               *registered.searxngURL,
-		Language:                 searchVals.language,
-		SafeSearch:               searchVals.safeSearch,
-		TimeRange:                searchVals.timeRange,
-		Categories:               searchVals.categories,
-		Engines:                  searchVals.engines,
-		Pageno:                   opts.pageno,
-		Limit:                    limitPtr,
-		Debug:                    *registered.debug,
-		Timeout:                  opts.timeout,
-		MaxRetries:               opts.maxRetries,
-		AllowGETFallback:         *registered.allowGETFallback,
-		AllowGETFallbackExplicit: opts.allowGETFallbackExplicit,
-	}
-
-	isCLIMode := len(args) > 0 || flags.Help || flags.Version || flags.Query != "" || flags.JSON || len(positionalArgs) > 0
-
-	return isCLIMode, &flags, positionalArgs, nil
-}
-
-// optionalFlagValues captures the explicitly-set optional flags observed
-// during flag.Visit, mirroring the "set vs unset" semantics downstream code
-// relies on.
-type optionalFlagValues struct {
-	pageno                   *int
-	limit                    *int
-	timeout                  *time.Duration
-	maxRetries               *int
-	allowGETFallbackExplicit bool
-}
-
-// collectOptionalFlags visits the flags that were explicitly set and returns
-// pointers to their values. Only explicitly-provided flags get a non-nil
-// pointer; unset flags remain nil.
-func collectOptionalFlags(registered registeredFlags, fs *flag.FlagSet) optionalFlagValues {
-	var vals optionalFlagValues
-
-	fs.Visit(func(f *flag.Flag) {
-		switch f.Name {
-		case "pageno":
-			if ptr, ok := registered.searchFlags["pageno"].(*int); ok {
-				vals.pageno = ptr
-			}
-		case "limit":
-			if ptr, ok := registered.searchFlags["limit"].(*int); ok {
-				vals.limit = ptr
-			}
+	// Only flags that were explicitly set get a non-nil pointer; unset flags
+	// remain nil so downstream code (getConfig) can distinguish "not provided"
+	// from "provided-but-equal-to-default".
+	fs.Visit(func(fl *flag.Flag) {
+		switch fl.Name {
+		case flagNamePageno:
+			flags.Pageno = &pageno
+		case flagNameLimit:
+			flags.Limit = &limit
 		case flagNameTimeout:
-			val := *registered.timeout
-			vals.timeout = &val
+			flags.Timeout = &timeout
 		case flagNameMaxRetries:
-			val := *registered.maxRetries
-			vals.maxRetries = &val
+			flags.MaxRetries = &maxRetries
 		case flagNameAllowGETFallback:
-			vals.allowGETFallbackExplicit = true
+			flags.AllowGETFallbackExplicit = true
 		}
 	})
 
-	return vals
+	if flags.Limit == nil {
+		flags.Limit = new(searxng.DefaultResultLimit)
+	}
+
+	return len(args) > 0, &flags, positionalArgs, nil
 }
 
-// searchFlagValues holds the typed values of the search parameters registered
-// from the shared searxng.SearchParams table.
-type searchFlagValues struct {
-	query      string
-	language   string
-	safeSearch int
-	timeRange  string
-	categories string
-	engines    string
-}
-
-// collectSearchFlagValues reads the typed pointer for each search parameter
-// and dereferences it into a searchFlagValues struct.
-func collectSearchFlagValues(registered registeredFlags) (searchFlagValues, error) {
-	queryPtr, err := searchFlagPtr[string](registered.searchFlags, "query")
-	if err != nil {
-		return searchFlagValues{}, err
-	}
-
-	languagePtr, err := searchFlagPtr[string](registered.searchFlags, "language")
-	if err != nil {
-		return searchFlagValues{}, err
-	}
-
-	safeSearchPtr, err := searchFlagPtr[int](registered.searchFlags, "safesearch")
-	if err != nil {
-		return searchFlagValues{}, err
-	}
-
-	timeRangePtr, err := searchFlagPtr[string](registered.searchFlags, "time_range")
-	if err != nil {
-		return searchFlagValues{}, err
-	}
-
-	categoriesPtr, err := searchFlagPtr[string](registered.searchFlags, "categories")
-	if err != nil {
-		return searchFlagValues{}, err
-	}
-
-	enginesPtr, err := searchFlagPtr[string](registered.searchFlags, "engines")
-	if err != nil {
-		return searchFlagValues{}, err
-	}
-
-	return searchFlagValues{
-		query:      *queryPtr,
-		language:   *languagePtr,
-		safeSearch: *safeSearchPtr,
-		timeRange:  *timeRangePtr,
-		categories: *categoriesPtr,
-		engines:    *enginesPtr,
-	}, nil
-}
-
-func registerFlags() (*flag.FlagSet, registeredFlags) {
+func registerFlags(
+	flags *CLIFlags, pageno, limit *int, timeout *time.Duration, maxRetries *int,
+) *flag.FlagSet {
 	fs := flag.NewFlagSet("searxng-mcp-go", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.Usage = func() {}
 
-	reg := registeredFlags{
-		jsonOut:    fs.Bool("json", false, "Output results as JSON (CLI mode)"),
-		help:       fs.Bool("help", false, "Show this help message"),
-		version:    fs.Bool("version", false, "Show version information"),
-		searxngURL: fs.String("searxng-url", "", "SearXNG URL (can also be set via SEARXNG_URL env var)"),
-		debug: fs.Bool("debug", false,
-			"Enable verbose HTTP request/response logging (can also be set via DEBUG=1 env var)"),
-		timeout: fs.Duration(
-			flagNameTimeout,
-			searxng.DefaultTimeout,
-			"HTTP client timeout (e.g., 8s); must be positive; overrides SEARXNG_TIMEOUT env var",
-		),
-		maxRetries: fs.Int(
-			flagNameMaxRetries,
-			searxng.DefaultMaxRetries,
-			"Max retries after initial search attempt; overrides SEARXNG_MAX_RETRIES env var",
-		),
-		allowGETFallback: fs.Bool(
-			flagNameAllowGETFallback,
-			false,
-			"Enable POST→GET fallback for 405/501 responses (CLI mode); overrides SEARXNG_ALLOW_GET_FALLBACK env var",
-		),
-		searchFlags: make(map[string]any),
+	fs.BoolVar(&flags.JSON, "json", false, "Output results as JSON (CLI mode)")
+	fs.BoolVar(&flags.Help, "help", false, "Show this help message")
+	fs.BoolVar(&flags.Version, "version", false, "Show version information")
+	fs.StringVar(&flags.SearXNGURL, "searxng-url", "", "SearXNG URL (can also be set via SEARXNG_URL env var)")
+	fs.BoolVar(&flags.Debug, "debug", false,
+		"Enable verbose HTTP request/response logging (can also be set via DEBUG=1 env var)")
+	fs.DurationVar(
+		timeout,
+		flagNameTimeout,
+		searxng.DefaultTimeout,
+		"HTTP client timeout (e.g., 8s); must be positive; overrides SEARXNG_TIMEOUT env var",
+	)
+	fs.IntVar(
+		maxRetries,
+		flagNameMaxRetries,
+		searxng.DefaultMaxRetries,
+		"Max retries after initial search attempt; overrides SEARXNG_MAX_RETRIES env var",
+	)
+	fs.BoolVar(
+		&flags.AllowGETFallback,
+		flagNameAllowGETFallback,
+		false,
+		"Enable POST→GET fallback for 405/501 responses (CLI mode); overrides SEARXNG_ALLOW_GET_FALLBACK env var",
+	)
+
+	stringTargets := map[string]*string{
+		"query":      &flags.Query,
+		"language":   &flags.Language,
+		"time_range": &flags.TimeRange,
+		"categories": &flags.Categories,
+		"engines":    &flags.Engines,
+	}
+	intTargets := map[string]*int{
+		"safesearch":   &flags.SafeSearch,
+		flagNamePageno: pageno,
+		flagNameLimit:  limit,
 	}
 
 	// Register search parameters from the shared table.
 	// Note: "query" is also used as a positional argument in CLI mode.
 	for _, param := range searxng.SearchParams {
-		defaultVal, err := param.FlagDefault()
-		if err != nil {
-			panic(fmt.Errorf("%w (name=%q goType=%q default=%q): %w",
-				errParamDefaultNotInt, param.Name, param.GoType, param.Default, err))
-		}
-
-		switch val := defaultVal.(type) {
-		case string:
-			reg.searchFlags[param.Name] = fs.String(param.Name, val, param.Description)
-		case int:
-			reg.searchFlags[param.Name] = fs.Int(param.Name, val, param.Description)
-		default:
-			panic(fmt.Errorf("%w: %s has unexpected default type %T",
-				errUnexpectedFlagType, param.Name, val))
-		}
+		registerSearchParam(fs, param, stringTargets, intTargets)
 	}
 
-	return fs, reg
+	return fs
 }
 
-func searchFlagPtr[T any](searchFlags map[string]any, name string) (*T, error) {
-	ptr, ok := searchFlags[name].(*T)
-	if !ok {
-		return nil, fmt.Errorf("%w: %s", errUnexpectedFlagType, name)
+func registerSearchParam(
+	fs *flag.FlagSet, param searxng.ParamDef,
+	stringTargets map[string]*string, intTargets map[string]*int,
+) {
+	defaultVal, err := param.FlagDefault()
+	if err != nil {
+		panic(fmt.Errorf("%w (name=%q goType=%q default=%q): %w",
+			errParamDefaultNotInt, param.Name, param.GoType, param.Default, err))
 	}
 
-	return ptr, nil
+	switch val := defaultVal.(type) {
+	case string:
+		if target, ok := stringTargets[param.Name]; ok {
+			fs.StringVar(target, param.Name, val, param.Description)
+
+			return
+		}
+
+		fs.String(param.Name, val, param.Description)
+	case int:
+		if target, ok := intTargets[param.Name]; ok {
+			fs.IntVar(target, param.Name, val, param.Description)
+
+			return
+		}
+
+		fs.Int(param.Name, val, param.Description)
+	default:
+		panic(fmt.Errorf("%w: %s has unexpected default type %T",
+			errUnexpectedFlagType, param.Name, val))
+	}
 }
 
 func extractPositionalArgs(args []string, fs *flag.FlagSet) ([]string, []string) {
@@ -339,7 +248,8 @@ func extractPositionalArgs(args []string, fs *flag.FlagSet) ([]string, []string)
 		// the next token; all other flags do.
 		name := strings.TrimLeft(arg, "-")
 		if fl := fs.Lookup(name); fl != nil {
-			if _, isBool := fl.Value.(interface{ IsBoolFlag() bool }); !isBool {
+			boolFlag, ok := fl.Value.(interface{ IsBoolFlag() bool })
+			if !ok || !boolFlag.IsBoolFlag() {
 				if idx+1 < len(args) {
 					idx++
 					flagArgs = append(flagArgs, args[idx])
@@ -455,18 +365,6 @@ func warnInvalidConfigEntry[T any](source string, value T, err error) {
 
 var errMustBe01 = errors.New("must be 0 or 1")
 
-// intFromString parses an integer from an environment variable string.
-// Negative values and values exceeding the maximum are validated by
-// SetMaxRetries, which returns a hard error.
-func intFromString(s string) (int, error) {
-	n, err := strconv.Atoi(s)
-	if err != nil {
-		return 0, err
-	}
-
-	return n, nil
-}
-
 // boolFromString parses a boolean from "1"/"0" environment variable string.
 func boolFromString(s string) (bool, error) {
 	switch s {
@@ -493,7 +391,7 @@ var configSources = []func(*searxng.Config, *CLIFlags) error{
 		envVar:   "SEARXNG_MAX_RETRIES",
 		flagName: flagNameMaxRetries,
 		getFlag:  func(f *CLIFlags) *int { return f.MaxRetries },
-		parseEnv: intFromString,
+		parseEnv: strconv.Atoi,
 		setValue: (*searxng.Config).SetMaxRetries,
 	}.apply,
 	configSource[bool]{
@@ -524,11 +422,7 @@ func getConfig(flags *CLIFlags, isCLIMode bool) (*searxng.Config, error) {
 
 	// URL is handled separately because it is required and has no
 	// per-env-var setter (it is a plain string assignment).
-	searxngURL := flags.SearXNGURL
-	if searxngURL == "" {
-		searxngURL = os.Getenv("SEARXNG_URL")
-	}
-
+	searxngURL := cmp.Or(flags.SearXNGURL, os.Getenv("SEARXNG_URL"))
 	if searxngURL == "" {
 		if isCLIMode {
 			return nil, errSearXNGURLRequiredCLI

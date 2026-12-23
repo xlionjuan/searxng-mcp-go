@@ -82,8 +82,8 @@ func TestMCPErrors_Startup(t *testing.T) { //nolint:gocognit // test table, acce
 			t.Logf("stderr:\n%s", stderrStr)
 			t.Logf("exit error: %v", err)
 
-			var exitErr *exec.ExitError
-			if !errors.As(err, &exitErr) {
+			exitErr, ok := errors.AsType[*exec.ExitError](err)
+			if !ok {
 				t.Fatalf("cmd.Run() error = %v, want *exec.ExitError\nstderr:\n%s", err, stderrStr)
 			}
 
