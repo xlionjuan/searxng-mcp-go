@@ -14,13 +14,13 @@ _Avoid_: Searcher (ambiguous — appears only in docstrings, not as a separate e
 **SearchArgs**: All input parameters for a search operation — the search query, language code, SafeSearch level, time range, categories, engines, page number, and result limit.
 _Avoid_: SearchParams
 
-**SearchResponse**: The complete, normalized response from SearXNG, containing the query string, direct answers, result count, infoboxes, web results, suggestions, and unresponsive-engine diagnostics.
+**SearchResponse**: The complete, normalized response from SearXNG, containing the query string, `Warning` (`ExternalContentWarning`), direct answers, result count, infoboxes, web results, suggestions, and unresponsive-engine diagnostics.
 
 **SearchResult**: A single web result returned by a search engine — title, URL, content summary, engine name, and optional publication date.
 
 ### Response Components
 
-**Answer**: A direct instant answer from SearXNG (e.g., IP address, hash digest, calculator result, timezone), carrying an answer string, engine name, and optional template name.
+**Answer**: A direct instant answer from SearXNG (e.g., IP address, hash digest, calculator result, timezone, translation, weather), represented as an 8-field union struct carrying `Answer`, `Engine`, optional `Template`, `URL`, `Translations`, `Current`, `Forecasts`, and `Service`. For typed answers that omit the legacy `answer` string, `EnsureAnswerFallback` derives the human-readable display text during response normalization.
 _Avoid_: Instant Answer (SearXNG internal term; not used in Go types)
 
 **Infobox**: A structured knowledge panel from SearXNG containing a title, body content, key-value attribute pairs, and related URLs — typically derived from Wikipedia or Wikidata for entity queries (people, companies, locations).
@@ -42,7 +42,7 @@ _Avoid_: DeadEngines, FailedEngines
 
 **Debug Mode**: An operational mode activated by `--debug` or `DEBUG=1` that logs HTTP request/response details and raw JSON body previews to stderr and gates exposure of `UnresponsiveEngines` in JSON output.
 
-**CLIFlags**: The parsed command-line flag values that include search parameters (query, language, safesearch, etc.) plus meta-flags for output format (`--json`), help, version, debug, and custom SearXNG URL.
+**CLIFlags**: The parsed command-line flag values that include search parameters (query, language, safesearch, etc.) plus meta-flags for output format (`--json`), help, version, debug, custom SearXNG URL, per-request timeout (`--timeout`), retry count (`--max-retries`), and opt-in GET fallback (`--allow-get-fallback`).
 
 ### Error Types
 
@@ -60,7 +60,7 @@ _Avoid_: Dedup (internal function name; prefer the full term in docs)
 **setBrowserHeaders**: The function that applies Chrome-like HTTP headers (User-Agent, Accept, Sec-* family, Priority) to every search request to bypass SearXNG's limiter / bot-detection mechanism.
 _Avoid_: BotHeaders, StealthHeaders
 
-**GET Fallback**: The opt-in compatibility mechanism that re-issues a failed POST search as a GET request when the SearXNG instance returns HTTP 405 (Method Not Allowed) or 501 (Not Implemented). It is disabled by default and enabled only with `SEARXNG_ALLOW_GET_FALLBACK=1` because GET sends search parameters in the URL.
+**GET Fallback**: The opt-in compatibility mechanism that re-issues a failed POST search as a GET request when the SearXNG instance returns HTTP 405 (Method Not Allowed) or 501 (Not Implemented). It is disabled by default and enabled only when explicitly opted in — via `SEARXNG_ALLOW_GET_FALLBACK=1`, the CLI `--allow-get-fallback` flag (which overrides the environment variable in CLI mode), or `Config.AllowGETFallback` for library callers — because GET sends search parameters in the URL.
 _Avoid_: POSTtoGETFallback (internal test function name)
 
 **Private Host Detection**: The RFC-grounded classification that suppresses the HTTP warning when the configured SearXNG URL points to a private/internal destination. A host is "private" iff the literal name is `localhost` or ends in `.localhost` (RFC 6761 §6.3, Special-Use Domain Names), or the literal address falls inside one of the published private/loopback/link-local/ULA/CGNAT/multicast/broadcast ranges enumerated in `docs/adr/003-http-warning-for-non-private-hosts.md`. No DNS resolution is performed, and the contract intentionally accepts that names like `printer.local` or `nas.lan` will now trigger the warning because no cited RFC reserves those suffixes for "private network" use.
@@ -74,17 +74,17 @@ _Avoid_: POSTtoGETFallback (internal test function name)
 ## Relationships
 
 - **SearXNGSearcher** is configured by **Config** (URL + timeout + optional HTTP client) and executes a search via **SearchArgs**, returning a **SearchResponse**.
-- **SearchResponse** contains zero or more **SearchResult**s, **Answer**s, **Infobox**es, **Suggestion**s, and **UnresponsiveEngines** entries.
+- **SearchResponse** contains the query string, `Warning` (`ExternalContentWarning`), and zero or more **SearchResult**s, **Answer**s, **Infobox**es, **Suggestion**s, and **UnresponsiveEngines** entries.
 - **Answer**s are **Deduplicate**d against **Infobox** content to remove overlapping DuckDuckGo Wikipedia summaries; answers from non-DuckDuckGo engines are not checked.
 - **setBrowserHeaders** is applied by **SearXNGSearcher** to every HTTP request made during search execution.
 - **SearXNGSearcher** falls back to a **GET Fallback** only when the SearXNG instance rejects the initial POST with 405 or 501 and **Config** enables `AllowGETFallback`.
 - **SearXNGSearcher.Close** cancels active **SearchArgs** executions through an internal shutdown signal, so shutdown can return in-flight searches with `context.Canceled` instead of waiting for upstream completion.
 - **CLI Mode** and **MCP Mode** are the two mutually exclusive operation modes — the program runs CLI mode when any arguments are present, MCP mode otherwise.
 - **Debug Mode** gates the exposure of **UnresponsiveEngines** in JSON output and enables verbose HTTP logging.
-- **CLIFlags** maps to **SearchArgs** fields plus mode-selection flags (--json, --help, --version, --debug, --searxng-url).
+- **CLIFlags** maps to **SearchArgs** fields plus mode-selection and transport/retry flags (`--json`, `--help`, `--version`, `--debug`, `--searxng-url`, `--timeout`, `--max-retries`, `--allow-get-fallback`).
 - **ValidationError** is returned by `ValidateSearchArgs`, which pre-checks all **SearchArgs** before any HTTP request.
 - **SearXNGError** wraps HTTP-level failures from the SearXNG service; **HTMLResponseError** is a specific case returned when HTML is received instead of JSON.
-- **Config** reads the SearXNG URL from **CLIFlags** or the `SEARXNG_URL` environment variable, returning an error (`SEARXNG_URL is required`) if neither is set. It also reads `SEARXNG_ALLOW_GET_FALLBACK=1` as an explicit opt-in for **GET Fallback**.
+- **Config** reads the SearXNG URL from **CLIFlags** or the `SEARXNG_URL` environment variable, returning an error (`SEARXNG_URL is required`) if neither is set. It also enables **GET Fallback** when explicitly opted in via `SEARXNG_ALLOW_GET_FALLBACK=1`, the CLI `--allow-get-fallback` flag, or `Config.AllowGETFallback`.
 
 ## Example dialogue
 
@@ -106,7 +106,7 @@ _Avoid_: POSTtoGETFallback (internal test function name)
 
 ## Flagged ambiguities
 
-1. **"Answer" ambiguity**: The term `Answer` refers both to the Go struct (with `Answer`, `Engine`, `Template` fields) and to the top-level `answers` array in the SearXNG JSON response. Additionally, SearXNG documentation mentions a legacy `{"answer": "..."}` result format that is a flat string, which is distinct from the typed struct used in this project.
+1. **"Answer" ambiguity**: The term `Answer` refers both to the Go 8-field union struct (`Answer`, `Engine`, `Template`, `URL`, `Translations`, `Current`, `Forecasts`, `Service`, with `EnsureAnswerFallback` deriving `Answer` display text for typed answers) and to the top-level `answers` array in the SearXNG JSON response. Additionally, SearXNG documentation mentions a legacy `{"answer": "..."}` result format that is a flat string, which is distinct from the typed struct used in this project.
 
 2. **"Searcher" vs "SearXNGSearcher"**: The broader term "Searcher" appears in function-level docstrings and developer discussion but is not a separate exported type — only `SearXNGSearcher` exists in code. `Search` is the public entry point for executing a search.
 

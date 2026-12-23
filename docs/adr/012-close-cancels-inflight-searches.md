@@ -65,11 +65,13 @@ During implementation, the `done` channel design was replaced with a context-bas
 approach that the codebase now uses:
 
 - `SearXNGSearcher` owns a lifecycle `context.Context` and `context.CancelFunc`
-  created by `NewSearXNGSearcher` (`searcher.go:38-39,132`).
-- `Close()` calls `searcherCancel` exactly once via `sync.Once` (`searcher.go:185`).
-- Each `Search()` derives a per-call context and uses `context.AfterFunc` to
-  propagate searcher closure to in-flight searches without a dedicated watcher
-  goroutine (`searcher.go:292-303`).
+  (`searcherCtx`, `searcherCancel`), initialized by `NewSearXNGSearcher` in
+  `internal/searxng/searcher.go`.
+- `Close()` calls `searcherCancel` exactly once via `sync.Once` in
+  `internal/searxng/searcher.go`.
+- Each `Search()` derives a per-call context via `searchContext` and uses
+  `context.AfterFunc` to propagate searcher closure to in-flight searches
+  without a dedicated watcher goroutine.
 - Retry backoff uses `retryWait` which respects context cancellation, so close
   during backoff returns immediately.
 

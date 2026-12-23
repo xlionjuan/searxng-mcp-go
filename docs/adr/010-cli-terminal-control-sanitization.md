@@ -51,14 +51,14 @@ the JSON path are untouched.
    SO, SI, DLE..US) and the C1 control range are also rewritten. The
    cost is trivial and the safety margin against future payloads
    improves.
-5. **Fast path keeps the common case cheap.** A `hasUnsafeControlBytes`
+5. **Fast path keeps the common case cheap.** A `firstUnsafeControlIndex`
    pre-scan returns the input string unchanged when no rewrite is
    needed, so legitimate result text does not allocate a new buffer.
 
 ## Consequences
 
 - A new helper `sanitizeTerminalControl` and a pre-scan helper
-  `hasUnsafeControlBytes` live in `format.go` next to the formatter
+  `firstUnsafeControlIndex` live in `format.go` next to the formatter
   that uses them. The internal `searxng` package is not modified.
 - Golden capture (`golden_capture_test.go`) is unaffected because the
   golden fixture contains no control bytes.

@@ -36,7 +36,9 @@ Changes:
   only; no longer used for retry decisions).
 - The `//nolint:gocognit,cyclop,gocyclo` suppression on `Search()` is relocated
   to the extracted `searchWithRetries` loop, which still carries the retry
-  orchestration complexity that needs it.
+  orchestration complexity that needs it. _(Note: subsequent refactoring
+  extracted helpers from `searchWithRetries` and removed the `//nolint`
+  suppression.)_
 - Three helpers (`searchContext`, `wrapSearchError`, `classifyAttempt`) are
   extracted to keep `Search()` focused on orchestration.
 
@@ -78,7 +80,7 @@ Changes:
     `OutcomeAbort`, `OutcomeEmptyExhausted`.
 - **Backward compatible behavior.** Retry behaviour is preserved for all
     existing scenarios: plain network errors retry, `SearXNGError` does not,
-    retryable status codes (429, 5xx except 501) retry, empty responses retry on
+    retryable status codes (408, 429, 5xx except 501) retry, empty responses retry on
     non-final attempts, non-retryable status codes abort. 501 is excluded from
     retryable 5xx because it is a deterministic method-rejection: when GET
     fallback is disabled, retrying sends the same POST to the same rejection.

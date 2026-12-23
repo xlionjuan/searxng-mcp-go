@@ -12,19 +12,16 @@ The implementation uses the `language` parameter end-to-end.
 ## Semantics
 
 - Empty `language` means auto mode: the parameter is omitted and SearXNG chooses its default
-- Valid values include codes like `en`, `zh-tw`, and `ja`
-- Invalid values are rejected with a validation error
+- The literal `"auto"` (case-insensitive) is normalized to the empty string `""` during validation so downstream request construction omits `language`
+- Valid values include codes like `en`, `zh-tw`, and `ja`, up to a maximum length of 35 runes (`MaxLanguageLength`)
+- Invalid values (or values exceeding 35 runes) are rejected with a validation error
 - There is no fallback that rewrites invalid input to English
 
 ## Historical Note
 
 Earlier versions of this project and this document discussed a `lang` parameter and English fallback behavior. That no longer reflects the codebase.
 
-## Reference Points
-
-- `internal/searxng/searcher.go`
-- `internal/searxng/validation.go`
-- `mcp.go`
+## Research Queries
 
 > **Note:** The curl examples below use both the `lang` and `language` parameters for comparison testing and are for research purposes. The actual code only sends the `language` parameter and does not use `lang`.
 
@@ -51,6 +48,7 @@ curl -s "http://localhost:8888/search?q=artificial+intelligence&format=json" | j
 ## Reference Points
 
 - `internal/searxng/types.go` — `SearchArgs` struct
-- `internal/searxng/searcher.go` — search request construction and execution
-- `internal/searxng/validation.go` — `ValidateSearchArgs()` language validation
-- `mcp.go` — MCP tool schema definition
+- `internal/searxng/params.go` — `SearchParams` parameter metadata and JSON Schema definition (`maxLength: 35`, default `""`)
+- `internal/searxng/request.go` — `buildSearchRequest()` search request construction (omits `language` when empty)
+- `internal/searxng/validation.go` — `ValidateSearchArgs()` / `validateLanguage()` normalization (`"auto"` -> `""`) and validation
+- `mcp.go` — MCP tool schema assembly from `searxng.SearchParams`

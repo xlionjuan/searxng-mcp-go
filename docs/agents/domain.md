@@ -31,7 +31,8 @@ Single-context repo:
 │   ├── 013-paramdef-data-form.md
 │   ├── 014-retry-outcome-enum.md
 │   └── 015-chrome-version-policy.md
-└── src/
+├── *.go
+└── internal/
 ```
 
 ## Use the glossary's vocabulary

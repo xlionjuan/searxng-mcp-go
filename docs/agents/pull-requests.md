@@ -11,12 +11,11 @@ Use the `gh` CLI for all GitHub operations. Do not use browser tools for GitHub.
 
 **OpenCode**
 
-GitHub issue and PR comments must include `/oc` to invoke
+GitHub issue and PR comments must include `/oc` or `/opencode` to invoke
 `.github/workflows/opencode.yml`; comments without that trigger text will not
 invoke OpenCode. The manual
 `.github/workflows/opencode-doc-code-alignment.yml` workflow runs a doc/code
-alignment audit. These are not yet indexed in this table — see the workflow
-files for inputs and permissions.
+alignment audit. See the workflow files for inputs and permissions.
 
 For OpenCode runs inside GitHub Actions, also follow
 [docs/agents/opencode-github-actions.md](opencode-github-actions.md). That file
@@ -158,20 +157,27 @@ explicitly frame the PR as an ADR challenge.
 PR agents must run local verification themselves before opening or updating a
 PR. Do not rely on CI or reviewers as the first validation pass.
 
-For Go code, test, CI, or script changes, the minimum local gate is:
+For changes that touch Go code, tests, dependencies, or Go-related scripts and
+workflows, the canonical local verification gate is:
 
-- `go test ./...`
-- `golangci-lint run ./...`
+- `just verify`
+
+`just verify` mirrors the non-E2E CI pipeline (dependencies, format check,
+`go vet`, `golangci-lint` across build tags, `go mod tidy` cleanliness, build,
+race-enabled coverage tests, and stress tests). Pure documentation changes
+(`.md` files only) and non-Go workflow metadata changes do not require
+`just verify`; see [docs/agents/verification.md](verification.md) for the full
+surface rules and individual `just` recipes.
 
 If `golangci-lint` is unavailable, run `go vet ./...` as the fallback static
-check and state in the PR body that the linter itself could not be run. If any
-minimum check fails because of the PR's changes, fix the failure before opening
-or updating the PR. If a failure is pre-existing or environment-specific, record
-the exact command, failure summary, and why it is not caused by the PR.
+check, skip the lint variants, and state in the PR body that the linter itself
+could not be run. If any required check fails because of the PR's changes, fix
+the failure before opening or updating the PR. If a failure is pre-existing or
+environment-specific, record the exact command, failure summary, and why it is
+not caused by the PR.
 
-After the minimum gate, broaden verification when the blast radius is larger.
-
-Common checks:
+For targeted debugging or broader verification beyond `just verify`, common
+checks include:
 
 - `go build ./...`
 - `go test ./...`

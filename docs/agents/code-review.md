@@ -197,7 +197,9 @@ GitHub Actions, and agent instructions.
 
 When a patch changes workflows, check that:
 
-- `uses:` entries are pinned to SHA with a `# vX.Y.Z` comment.
+- `uses:` entries are pinned to SHA with a `# vX.Y.Z` comment (or `# main` /
+  the equivalent upstream branch name when the upstream action does not publish
+  version tags or releases; see [docs/agents/ci.md](ci.md)).
 - Go version is fixed, not `stable`.
 - Job and step names do not encode version numbers.
 - Permissions are minimal and match the operation.

@@ -29,7 +29,7 @@ Method-changing redirects (301, 302, 303) are rejected even for same-host target
 
 - `CheckRedirect` is replaced with a hostname-and-scheme comparison.
 - `isPrivateHost()` is no longer used for redirect decisions, but is retained for the HTTP warning that fires when a non-private SearXNG URL uses `http://` instead of `https://`.
-- The `getDefaultHTTPClient` TLS tests remain unchanged.
+- The `getDefaultHTTPClient` TLS tests remain unchanged. _(Note: `getDefaultHTTPClient` was later removed and replaced by `newHTTPClient`; see ADR-012.)_
 - Mixed-environment SearXNG deployments that intentionally terminate TLS at the proxy and then redirect to a cleartext backend on the same host will no longer be reached via that downgrade. Operators in that situation should either keep the redirect on `https://` or point the SearXNG base URL at the cleartext endpoint directly (and rely on the existing `http://` non-private-host warning for visibility).
 - If a legitimate SearXNG deployment requires cross-host redirects (unlikely), or an `https` → `http` downgrade is genuinely required, this decision should be revisited.
 - Same-host method-changing redirects (301, 302, 303) from POST are now rejected even when same-host and same-scheme. SearXNG instances that issue these for canonicalisation must be reconfigured to use 307 or 308 instead to preserve POST semantics.

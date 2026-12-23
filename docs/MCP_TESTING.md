@@ -7,7 +7,7 @@ and when to reach for each.
 
 For the layer overview, see [Test Layers](#test-layers) below.
 
-With go-sdk v1.7, a normal `Client.Connect` starts with `server/discover`
+With go-sdk v1.7+, a normal `Client.Connect` starts with `server/discover`
 negotiation and falls back to the legacy `initialize` handshake when needed.
 The SDK owns that negotiation; tests should not assume that every client starts
 with the same first message.
@@ -275,16 +275,16 @@ Opens a web UI where you can:
 
 ## Test Layers
 
-The repository tests MCP at five layers, each catching a different class of
+The repository tests MCP at six layers, each catching a different class of
 defect. The three complementary MCP testing approaches from the intro above
-cover rows 2–4 of the table; unit tests and manual / smoke checks bookend
+cover rows 2–5 of the table; unit tests and manual / smoke checks bookend
 them. Pick the lowest layer that can meaningfully assert what you want to
 verify.
 
 | Layer | Method | Files | What it catches |
 |-------|--------|-------|-----------------|
 | Unit | direct handler call (`NewSearchToolHandler()`) | `mcp_tool_test.go`, `internal/searxng/*_test.go` | Search logic, input validation, JSON response shape |
-| MCP integration | `mcp.NewInMemoryTransports()` (`net.Pipe` in-process) | (unit-style tests of the MCP server surface) | MCP protocol wiring, tool registration, schema, session lifecycle |
+| MCP integration | `mcp.NewInMemoryTransports()` (`net.Pipe` in-process) | `mcp_tool_test.go` | MCP protocol wiring, tool registration, schema, session lifecycle |
 | CLI subprocess (default `go test ./...`) | raw `exec.Command` on the built binary | `e2e_exitcode_test.go`, `e2e_cli_test.go`, `e2e_mockserver_test.go` | CLI exit code contract, stderr/stdout split, flag parsing |
 | MCP E2E (stdio, `-tags=e2e`) | `exec.Command` + `mcp.CommandTransport` (subprocess) | `e2e_mcp_test.go`, `e2e_functional_test.go`, `e2e_error_test.go`, `e2e_lifecycle_test.go` | Real stdio framing, env-var startup, process lifecycle, live SearXNG behavior |
 | MCP E2E stress (stdio, `-tags='e2e stress'`) | `exec.Command` + `mcp.CommandTransport` (subprocess) | `e2e_stress_test.go` | Concurrent searches, lifecycle concurrency; suite-wide goroutine-leak guard active during stress runs |
@@ -302,7 +302,7 @@ Rule of thumb:
 
 ## Key Gotchas
 
-1. **Server must Connect before Client for SDK negotiation** — go-sdk v1.7 clients send `server/discover` first and may fall back to `initialize`, so the server must be ready to receive either message
+1. **Server must Connect before Client for SDK negotiation** — go-sdk v1.7+ clients send `server/discover` first and may fall back to `initialize`, so the server must be ready to receive either message
 2. **Always call `serverSession.Wait()` in cleanup** — ensures the server goroutine exits cleanly
 3. **`clientSession.Close()` before `serverSession.Wait()`** — client initiates shutdown
 

@@ -92,7 +92,7 @@ DuckDuckGo's engine often puts the same Wikipedia summary in both `answers` and 
 |-------|----------|
 | `xyzzyqqq1234567890xyz` | No results, possibly no suggestions |
 | Empty string | Validation error from client |
-| Very long query (>500 chars) | Should handle gracefully |
+| Very long query (>500 runes) | Validation error from client (MaxQueryLength = 500 runes); raw SearXNG curl should handle gracefully |
 
 ---
 

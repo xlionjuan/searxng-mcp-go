@@ -47,9 +47,9 @@ in `internal/searxng/bench_internal_test.go`.
 ## Lightweight Fuzzing Policy
 
 `just fuzz` runs `FuzzDecodeSearchResponse` and `FuzzValidateSearchArgs` in
-active mutation mode with two workers and short local budgets. The
-`FuzzUnescapeIfNeeded` target remains seed-only because it primarily checks a
-thin fast-path wrapper against `html.UnescapeString`; ordinary `go test` still
+active mutation mode with four workers (`-parallel=4`) and short local budgets.
+The `FuzzUnescapeIfNeeded` target remains seed-only because it primarily checks
+a thin fast-path wrapper against `html.UnescapeString`; ordinary `go test` still
 replays its seeds and any committed corpus entries.
 
 The dedicated fuzz workflow runs weekly and on manual dispatch, using two

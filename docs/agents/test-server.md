@@ -45,7 +45,7 @@ script changes or ownership checks.
 | `searxng-server-test/01-start-bg.sh` | Background start with PID tracking and readiness polling |
 | `searxng-server-test/01-start-fg.sh` | Foreground start; do not use from agents or CI |
 | `searxng-server-test/02-stop.sh` | Stop background instance; `--force` kills orphans |
-| `searxng-server-test/03-status.sh` | Report live / stale / dead / orphan state |
+| `searxng-server-test/03-status.sh` | Report live / degraded / stale / dead / orphan state |
 | `searxng-server-test/50-sync-searxng-requirement-to-pyproject.sh` | Re-import upstream requirements into pyproject.toml and refresh uv.lock |
 | `searxng-server-test/lib-searxng-pid.sh` | Shared `is_searxng_pid` ownership check |
 | `searxng-server-test/test-pid-helper.sh` | Shell unit tests for `is_searxng_pid` |
@@ -56,9 +56,12 @@ script changes or ownership checks.
 - Set `SEARXNG_URL=http://127.0.0.1:8888` before running E2E tests.
 - `01-start-bg.sh` polls readiness for up to 30 seconds, then exits while the
   server remains detached in the background.
-- `settings.yml` is generated from SearXNG defaults, enables JSON format,
-  enables the yahoo / bing / ddg-definitions engines, and generates a random
-  secret key.
+- `settings.yml` is generated from SearXNG defaults and configured by
+  `searxng-server-test/apply-settings.py`, which enables JSON format, enables
+  the `yahoo` / `bing` / `ddg definitions` engines, injects an offline
+  `empty engine` (backed by SearXNG's built-in `dummy` engine in a custom
+  `empty` category so E2E tests can deterministically exercise the
+  empty-results error path), and generates a random secret key.
 - Background state is tracked in `searxng-server-test/.bg-pid` and
   `searxng-server-test/searxng.log`; both are kept out of git.
 - Check `searxng-server-test/searxng.log` first when E2E tests fail with

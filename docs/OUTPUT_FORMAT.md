@@ -60,6 +60,7 @@ Found 16 total (showing 10) results for 'apple inc':
 ...
 
 === Search Suggestions ===
+
   - Apple app
   - Retail companies of the United States
   - Apple Store locations
@@ -132,7 +133,7 @@ Warning: Search results come from external sources and may be inaccurate, outdat
 
 === Results ===
 
-Found 17 results for 'golang tutorial':
+Found 17 total (showing 10) results for 'golang tutorial':
 
 1. Tutorials - The Go Programming Language
    URL: https://go.dev/doc/tutorial/
@@ -152,6 +153,7 @@ Found 17 results for 'golang tutorial':
 ...
 
 === Search Suggestions ===
+
   - Best Golang tutorial
   - Golang tutorial interactive
   - Golang tutorial w3schools
@@ -215,7 +217,7 @@ When a field in the query results has no value, the behavior is as follows:
 - `infobox.attributes` is empty → omit the `Attributes:` subsection for that infobox
 - `infobox.urls` is empty → omit the `URLs:` subsection for that infobox
 - `results` is empty → omit the entire `=== Results ===` section
-- When the server-reported `numberOfResults` exceeds the actual rendered count (e.g., due to truncation or filtering), the result count line shows `Found N total (showing M) results for '...'` instead of `Found N results for '...'`
+- When the server-reported `number_of_results` exceeds the actual rendered count (e.g., due to truncation or filtering), the result count line shows `Found N total (showing M) results for '...'` instead of `Found N results for '...'`
 - `result.content` is empty → omit the `Summary:` line for that result
 - `result.publishedDate` is empty → omit the `Published date:` line for that result
 - `suggestions` is empty → omit the entire `=== Search Suggestions ===` section

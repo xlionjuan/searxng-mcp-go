@@ -19,7 +19,7 @@ Source for each filter lives under `searxng-server-test/searxng/searx/botdetecti
 
 ### `http_sec_fetch` dead-branch caveat
 
-`searxng-server-test/searxng/searx/botdetection/http_sec_fetch.py` only `return`s the 302 redirect on the `Sec-Fetch-Mode` branch (line 95). The `Sec-Fetch-Site` (line 100) and `Sec-Fetch-Dest` (line 105) branches build the same redirect but never `return` it, so the function falls through to `return None` and the request is allowed. In other words, in the vendored source only `Sec-Fetch-Mode` is actually enforced for browser-like User-Agents on HTTPS. We still send `Sec-Fetch-Site: none` and `Sec-Fetch-Dest: document` so that:
+`searxng-server-test/searxng/searx/botdetection/http_sec_fetch.py` only `return`s the 302 redirect on the `Sec-Fetch-Mode` branch (line 96). The `Sec-Fetch-Site` (line 101) and `Sec-Fetch-Dest` (line 106) branches build the same redirect but never `return` it, so the function falls through to `return None` and the request is allowed. In other words, in the vendored source only `Sec-Fetch-Mode` is actually enforced for browser-like User-Agents on HTTPS. We still send `Sec-Fetch-Site: none` and `Sec-Fetch-Dest: document` so that:
 
 - the moment the vendored bug is fixed (or the submodule is updated), we will satisfy the check without further code changes, and
 - downstream proxies or WAFs that read these headers see a coherent Chrome fingerprint.

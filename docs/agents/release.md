@@ -50,15 +50,17 @@ instructions in this file in the same change.
 
 ## Pre-Release Gates
 
-`.github/workflows/release.yml` runs the following gates *inside the
-release job* and before GoReleaser publishes anything:
+`.github/workflows/release.yml` installs the pinned `golangci-lint` binary via
+`golangci/golangci-lint-action` (`install-only: true`) and `just` via
+`taiki-e/install-action`, then runs the following six `just` recipes *inside
+the release job* before GoReleaser publishes anything:
 
-1. `go mod download` and `go mod verify`
-2. `go mod tidy` and `git diff --exit-code -- go.mod go.sum` (dirty-module check)
-3. `go build -o /tmp/searxng-mcp-go .`
-4. `go test -race -shuffle=on ./...`
-5. `go tool govulncheck ./...`
-6. `golangci/golangci-lint-action` runs golangci-lint v2.12.2
+1. `just deps` (`go mod download` and `go mod verify`)
+2. `just mod-tidy` (`go mod tidy` and `git diff --exit-code go.mod go.sum`)
+3. `just build` (`go build -o searxng-mcp-go .`)
+4. `just test` (`go test -race -shuffle=on ./...`)
+5. `just vulncheck` (`go tool govulncheck ./...`)
+6. `just lint` (`golangci-lint run` across all build-tag variants using the pinned version installed by `golangci/golangci-lint-action` with `install-only: true`)
 
 If any of these fail, the job stops before GoReleaser runs, so a broken
 tag cannot publish a release.
@@ -76,7 +78,7 @@ the imported GPG key.
 
 ## Steps
 
-1. Patch the `version` constant in `main.go` to the new version.
+1. Patch the `version` variable in `main.go` to the new version.
 2. Commit with a non-interactive message:
 
    ```bash

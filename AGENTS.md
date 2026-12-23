@@ -27,6 +27,11 @@ A Model Context Protocol (MCP) server providing web search via the SearXNG meta-
 | GitHub Actions OpenCode runtime | [docs/agents/opencode-github-actions.md](docs/agents/opencode-github-actions.md) |
 | Release agent workflow | [docs/agents/release.md](docs/agents/release.md) |
 | Issue tracker workflow | [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md) |
+| Triage labels | [docs/agents/triage-labels.md](docs/agents/triage-labels.md) |
+| CI workflow rules | [docs/agents/ci.md](docs/agents/ci.md) |
+| E2E test policy | [docs/agents/e2e-tests.md](docs/agents/e2e-tests.md) |
+| Local review reports | [docs/agents/local-reports.md](docs/agents/local-reports.md) |
+| Verification gate and recipes | [docs/agents/verification.md](docs/agents/verification.md) |
 | Domain and ADR workflow | [docs/agents/domain.md](docs/agents/domain.md) |
 | Architecture decisions | [docs/adr/](docs/adr/) |
 

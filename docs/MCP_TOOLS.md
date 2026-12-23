@@ -208,7 +208,6 @@ The `answer` field is derived by the searcher; SearXNG's typed-answer payload in
         "condition": "partly cloudy",
         "humidity": {"val": 62, "unit": "%"}
       },
-      "forecasts": [],
       "service": "open-meteo.com"
     }
   ],
@@ -248,6 +247,9 @@ SDK schema validation error examples:
 
 | Error Condition | Response Format (as received by MCP client) |
 |-----------------|---------------------------------------------|
+| Missing `query` | `validating "arguments": ... "query" ...` |
+| Query too long (>500 runes) | `validating "arguments": ... "query" ...` |
+| Language too long (>35 runes) | `validating "arguments": ... "language" ...` |
 | Invalid `safesearch` value | `validating "arguments": ... "safesearch" ...` |
 | Invalid `pageno` value | `validating "arguments": ... "pageno" ...` |
 | Invalid `time_range` value | `validating "arguments": ... "time_range" ...` |
@@ -255,18 +257,17 @@ SDK schema validation error examples:
 
 Handler validation error examples:
 
-| Error Condition               | Response Format (as received by MCP client)                              |
-|-------------------------------|--------------------------------------------------------------------------|
-| Missing or whitespace `query` | `Validation error: validation error on "query": search query cannot be only whitespace` |
-| Query too long (>500 runes)   | `Validation error: validation error on "query": must be 500 runes or less` |
-| Query control characters      | `Validation error: validation error on "query": contains invalid control characters` |
-| Invalid `categories` value    | `Validation error: validation error on "categories": <specific rejection reason>` |
-| Invalid `engines` value       | `Validation error: validation error on "engines": <specific rejection reason>` |
-| Invalid `language` value      | `Validation error: validation error on "language": must be a valid language code (e.g., en, zh-tw, ja, en-US)` |
-| Language too long (>35 runes) | `Validation error: validation error on "language": must be 35 runes or less` |
+| Error Condition                  | Response Format (as received by MCP client)                              |
+|----------------------------------|--------------------------------------------------------------------------|
+| Empty or whitespace-only `query` | `Validation error: validation error on "query": search query cannot be only whitespace` |
+| Query control characters         | `Validation error: validation error on "query": contains invalid control characters` |
+| Invalid `categories` value       | `Validation error: validation error on "categories": <specific rejection reason>` |
+| Invalid `engines` value          | `Validation error: validation error on "engines": <specific rejection reason>` |
+| Invalid `language` value         | `Validation error: validation error on "language": must be a valid language code (e.g., en, zh-tw, ja, en-US)` |
 
 For `categories` and `engines`, the specific rejection reason identifies an
-empty CSV item, a name longer than 50 runes, a slash, or an ASCII control
+input exceeding 4096 UTF-8 bytes (`category input too long` / `engine input too long`),
+an empty CSV item, a name longer than 50 runes, a slash, or an ASCII control
 character. Name-specific errors include `category` or `engine` and quote the
 rejected item when it is safe to display.
 
@@ -301,6 +302,7 @@ Before starting, the server applies a bounded structural check to the first line
 
 - **Transport**: Stdio (stdin/stdout)
 - **Protocol**: MCP (Model Context Protocol)
+- **Tool Annotations**: `readOnlyHint: true`, `openWorldHint: true` (declared via `mcp.ToolAnnotations` in `mcp.go` to signal that `search` does not modify state and returns untrusted external content)
 - **SearXNG Format**: JSON (`format=json`)
 - **Timeout**: 8 seconds by default; set `SEARXNG_TIMEOUT` or, in CLI mode, `--timeout`. This is a per-request HTTP timeout, not an overall search-operation deadline. Zero is rejected (use a positive value or omit to keep the default).
 - **MaxRetries**: 5 retries after the initial search attempt by default; set `SEARXNG_MAX_RETRIES` or, in CLI mode, `--max-retries`
@@ -320,12 +322,20 @@ When a search attempt fails, the server classifies the outcome and decides wheth
 | 408 Request Timeout | Transient server-side timeout |
 | 5xx (except 501) | Server-side errors that may be transient |
 
+**Other retryable conditions** (also retried with exponential backoff):
+
+| Condition | Behavior |
+|-----------|----------|
+| Network / transport errors | Plain HTTP execution errors (such as timeouts, connection refused, or DNS errors) that are not non-retryable `SearXNGError`, `HTMLResponseError`, or redirect policy errors |
+| HTTP 200 body read failure (`errResponseReadFailed`) | Transient I/O failure (e.g., unexpected EOF or connection reset) while reading an HTTP 200 response body is classified as `OutcomeRetry` |
+| Empty response | A response with no results, infoboxes, answers, or suggestions is retried on non-final attempts (`OutcomeEmptyRetry`); if still empty after exhausting all retries (`OutcomeEmptyExhausted`), the server returns a `SearXNGError` wrapping `errSearchEmptyResults` (`search returned empty results after all retries`) |
+
 **Abort triggers** (no retry — the error is returned immediately):
 
 | Condition | Reason |
 |-----------|--------|
 | Non-retryable 4xx (400, 403, 404, etc.) | Client error or resource not found; retrying would produce the same result |
-| `SearXNGError` or `HTMLResponseError` | SearXNG returned an error response (HTML instead of JSON, method rejected, etc.) |
+| `SearXNGError` (except `errResponseReadFailed`) or `HTMLResponseError` | SearXNG returned an error response (HTML instead of JSON, unexpected content type, invalid JSON, oversized body, method rejected, etc.) |
 | 501 Not Implemented | Deterministic method-rejection; retrying would send the same POST to the same rejection |
 | Redirect policy errors (redirect to different host, scheme downgrade, method change, too many redirects) | Deterministic failures — retrying would hit the same blocked redirect |
 | Context canceled or deadline exceeded | Parent context signaled completion or timeout |
