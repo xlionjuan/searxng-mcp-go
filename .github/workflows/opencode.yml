@@ -34,14 +34,14 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.3"
+          go-version: "1.27.5"
 
       - name: Install golangci-lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
-          version: v2.15.0
+          version: v2.16.0
           install-only: true
 
       - name: Install uv
@@ -50,13 +50,13 @@ jobs:
       - name: Install just
         uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
-          tool: just@1.51.0
+          tool: just@1.60.0
           fallback: none
 
       - name: Install Go skills for OpenCode
         env:
           # renovate: datasource=git-refs depName=samber/cc-skills-golang packageName=https://github.com/samber/cc-skills-golang currentValue=main
-          CC_SKILLS_GOLANG_SHA: 246b6c4c1ab3077dee114beb9ade3bb0527dfebc
+          CC_SKILLS_GOLANG_SHA: 545e9d9aaf00df6a5ac8ff6c7bb3f977a6621bbf
         run: |
           mkdir -p "$HOME/.agents/skills"
           git init "$HOME/.agents/skills/cc-skills-golang"
