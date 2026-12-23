@@ -232,15 +232,22 @@ func TestDoSearchAttempt(t *testing.T) {
 	t.Run("successful POST request", func(t *testing.T) {
 		t.Parallel()
 
-		var gotMethod string
+		var gotMethod, gotBody string
 
 		s := newTestSearcher(t, testhelper.RoundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			gotMethod = req.Method
 
+			bodyBytes, readErr := io.ReadAll(req.Body)
+			if readErr != nil {
+				return nil, readErr
+			}
+
+			gotBody = string(bodyBytes)
+
 			return makeJSONResponse(minimalJSONBody), nil
 		}), 0)
 
-		resp, bodyStr, err := s.doSearchAttempt(t.Context(), &SearchArgs{Query: "test"})
+		resp, err := s.doSearchAttempt(t.Context(), &SearchArgs{Query: "test"})
 		if err != nil {
 			t.Fatalf("doSearchAttempt() error = %v, want nil", err)
 		}
@@ -257,8 +264,8 @@ func TestDoSearchAttempt(t *testing.T) {
 			t.Fatalf("method = %s, want POST", gotMethod)
 		}
 
-		if bodyStr == "" {
-			t.Fatal("bodyStr = empty, want non-empty query string")
+		if !strings.Contains(gotBody, "q=test") {
+			t.Fatalf("POST body = %q, want to contain 'q=test'", gotBody)
 		}
 	})
 
@@ -266,8 +273,18 @@ func TestDoSearchAttempt(t *testing.T) {
 		t.Parallel()
 
 		callCount := 0
-		s := newTestSearcher(t, testhelper.RoundTripperFunc(func(_ *http.Request) (*http.Response, error) {
+
+		var gotBody string
+
+		s := newTestSearcher(t, testhelper.RoundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			callCount++
+
+			bodyBytes, readErr := io.ReadAll(req.Body)
+			if readErr != nil {
+				return nil, readErr
+			}
+
+			gotBody = string(bodyBytes)
 
 			return &http.Response{
 				StatusCode: http.StatusMethodNotAllowed,
@@ -276,7 +293,7 @@ func TestDoSearchAttempt(t *testing.T) {
 			}, nil
 		}), 0)
 
-		resp, bodyStr, err := s.doSearchAttempt(t.Context(), &SearchArgs{Query: "test"})
+		resp, err := s.doSearchAttempt(t.Context(), &SearchArgs{Query: "test"})
 		if err != nil {
 			t.Fatalf("doSearchAttempt() error = %v, want nil", err)
 		}
@@ -297,8 +314,8 @@ func TestDoSearchAttempt(t *testing.T) {
 			t.Fatalf("StatusCode = %d, want 405", resp.StatusCode)
 		}
 
-		if bodyStr == "" {
-			t.Fatal("bodyStr = empty, want non-empty query string")
+		if !strings.Contains(gotBody, "q=test") {
+			t.Fatalf("POST body = %q, want to contain 'q=test'", gotBody)
 		}
 	})
 
@@ -318,10 +335,20 @@ func TestDoSearchAttempt(t *testing.T) {
 				t.Parallel()
 
 				callCount := 0
-				s := newTestSearcher(t, testhelper.RoundTripperFunc(func(_ *http.Request) (*http.Response, error) {
+
+				var gotPOSTBody string
+
+				s := newTestSearcher(t, testhelper.RoundTripperFunc(func(req *http.Request) (*http.Response, error) {
 					callCount++
 
 					if callCount == 1 {
+						bodyBytes, readErr := io.ReadAll(req.Body)
+						if readErr != nil {
+							return nil, readErr
+						}
+
+						gotPOSTBody = string(bodyBytes)
+
 						return &http.Response{
 							StatusCode: tt.status,
 							Header:     http.Header{"Content-Type": []string{"text/html"}},
@@ -333,7 +360,7 @@ func TestDoSearchAttempt(t *testing.T) {
 				}), 0)
 				s.allowGETFallback = true
 
-				resp, bodyStr, err := s.doSearchAttempt(t.Context(), &SearchArgs{Query: "test"})
+				resp, err := s.doSearchAttempt(t.Context(), &SearchArgs{Query: "test"})
 				if err != nil {
 					t.Fatalf("doSearchAttempt() error = %v, want nil", err)
 				}
@@ -350,8 +377,8 @@ func TestDoSearchAttempt(t *testing.T) {
 					t.Fatalf("RoundTrip callCount = %d, want 2 (POST + GET fallback)", callCount)
 				}
 
-				if bodyStr == "" {
-					t.Fatal("bodyStr = empty, want non-empty query string")
+				if !strings.Contains(gotPOSTBody, "q=test") {
+					t.Fatalf("POST body = %q, want to contain 'q=test'", gotPOSTBody)
 				}
 			})
 		}
@@ -376,7 +403,7 @@ func TestDoSearchAttempt(t *testing.T) {
 		}), 0)
 		s.allowGETFallback = true
 
-		resp, _, err := s.doSearchAttempt(t.Context(), &SearchArgs{Query: "sensitive search"})
+		resp, err := s.doSearchAttempt(t.Context(), &SearchArgs{Query: "sensitive search"})
 		closeBody(resp)
 
 		if err == nil {
@@ -421,7 +448,7 @@ func TestDoSearchAttempt(t *testing.T) {
 		s.allowGETFallback = true
 
 		page := 2
-		resp, _, err := s.doSearchAttempt(t.Context(), &SearchArgs{
+		resp, err := s.doSearchAttempt(t.Context(), &SearchArgs{
 			Query:      "confidential",
 			Language:   "de",
 			Categories: "news,general",
@@ -493,7 +520,7 @@ func TestDoSearchAttempt(t *testing.T) {
 			debug: false,
 		}
 
-		resp, _, err := s.doSearchAttempt(t.Context(), &SearchArgs{Query: "test"})
+		resp, err := s.doSearchAttempt(t.Context(), &SearchArgs{Query: "test"})
 		defer closeBody(resp)
 
 		if err == nil {
@@ -512,14 +539,20 @@ func TestDoSearchAttempt(t *testing.T) {
 	t.Run("debug=true with POST does not panic", func(t *testing.T) {
 		t.Parallel()
 
-		endpoint, err := computeSearchEndpoint("https://search.example.com")
-		if err != nil {
-			t.Fatalf("computeSearchEndpoint() error = %v", err)
-		}
+		endpoint := computeSearchEndpoint(mustParseURL(t, "https://search.example.com"))
+
+		var gotBody string
 
 		s := &SearXNGSearcher{
 			client: &http.Client{
-				Transport: testhelper.RoundTripperFunc(func(_ *http.Request) (*http.Response, error) {
+				Transport: testhelper.RoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+					bodyBytes, readErr := io.ReadAll(req.Body)
+					if readErr != nil {
+						return nil, readErr
+					}
+
+					gotBody = string(bodyBytes)
+
 					return makeJSONResponse(minimalJSONBody), nil
 				}),
 			},
@@ -528,7 +561,7 @@ func TestDoSearchAttempt(t *testing.T) {
 			retryStrategy:  newExponentialBackoffStrategy(0, time.Microsecond, time.Microsecond),
 		}
 
-		resp, bodyStr, err := s.doSearchAttempt(t.Context(), &SearchArgs{Query: "test"})
+		resp, err := s.doSearchAttempt(t.Context(), &SearchArgs{Query: "test"})
 		if err != nil {
 			t.Fatalf("doSearchAttempt() error = %v, want nil", err)
 		}
@@ -541,8 +574,8 @@ func TestDoSearchAttempt(t *testing.T) {
 
 		defer closeBody(resp)
 
-		if bodyStr == "" {
-			t.Fatal("bodyStr = empty, want non-empty")
+		if !strings.Contains(gotBody, "q=test") {
+			t.Fatalf("POST body = %q, want to contain 'q=test'", gotBody)
 		}
 	})
 }
@@ -565,7 +598,7 @@ func TestFinishResponse(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader(minimalJSONBody)),
 		}
 
-		result, err := s.finishResponse(resp, &SearchArgs{})
+		result, err := s.finishResponse(t.Context(), resp, &SearchArgs{})
 		if err != nil {
 			t.Fatalf("finishResponse() error = %v, want nil", err)
 		}
@@ -591,7 +624,7 @@ func TestFinishResponse(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader("<html><body>not json</body></html>")),
 		}
 
-		_, err := s.finishResponse(resp, &SearchArgs{})
+		_, err := s.finishResponse(t.Context(), resp, &SearchArgs{})
 		if err == nil {
 			t.Fatal("finishResponse() error = nil, want HTMLResponseError")
 		}
@@ -611,7 +644,7 @@ func TestFinishResponse(t *testing.T) {
 			Body:       io.NopCloser(&errorReader{}),
 		}
 
-		_, err := s.finishResponse(resp, &SearchArgs{})
+		_, err := s.finishResponse(t.Context(), resp, &SearchArgs{})
 		if err == nil {
 			t.Fatal("finishResponse() error = nil, want error")
 		}
@@ -627,13 +660,13 @@ func TestFinishResponse(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader("bad request")),
 		}
 
-		_, err := s.finishResponse(resp, &SearchArgs{})
+		_, err := s.finishResponse(t.Context(), resp, &SearchArgs{})
 		if err == nil {
 			t.Fatal("finishResponse() error = nil, want error")
 		}
 
-		var searxErr *SearXNGError
-		if !errors.As(err, &searxErr) {
+		searxErr, ok := errors.AsType[*SearXNGError](err)
+		if !ok {
 			t.Fatalf("error type = %T, want *SearXNGError", err)
 		}
 
@@ -652,7 +685,7 @@ func TestFinishResponse(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader("not found")),
 		}
 
-		_, err := s.finishResponse(resp, &SearchArgs{})
+		_, err := s.finishResponse(t.Context(), resp, &SearchArgs{})
 		if err == nil {
 			t.Fatal("finishResponse() error = nil, want error")
 		}
@@ -668,7 +701,7 @@ func TestFinishResponse(t *testing.T) {
 		s := &SearXNGSearcher{}
 
 		// Should not panic on nil response — defensive nil guard
-		result, err := s.finishResponse(nil, &SearchArgs{})
+		result, err := s.finishResponse(t.Context(), nil, &SearchArgs{})
 		if err == nil {
 			t.Fatal("finishResponse(nil) error = nil, want errNilFinishResponse")
 		}

@@ -106,5 +106,11 @@ defensive nil guard deliberately exercises that case (see `searchContext`).
 
 - `Close` remains idempotent (backed by `sync.Once`).
 - `Close` cancels in-flight searches and retry backoff waits.
-- `Close` still releases idle HTTP connections only for owned transports.
+- `Close` still releases idle HTTP connections only for owned transports
+  (`ownsTransport == true`); caller-provided `Config.HTTPClient` transports
+  (`ownsTransport == false`) are never closed by `Close`. (The unreachable
+  shared `getDefaultHTTPClient` singleton referenced in the original
+  Consequences was later removed because `Config.Normalize()` always ensures a
+  positive timeout, so default searchers create and own their client via
+  `newHTTPClient`.)
 - No behavior change was introduced to update this ADR.

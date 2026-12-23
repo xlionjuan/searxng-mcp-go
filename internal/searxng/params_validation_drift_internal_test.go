@@ -3,6 +3,7 @@ package searxng
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -42,8 +43,9 @@ func TestSearchParamsLimitDefaultMirrorsDefaultResultLimit(t *testing.T) {
 // TestSearchParamsSafeSearchBounds checks that the SafeSearch ParamDef
 // Default string matches MinSafeSearch and that validateSafesearch enforces
 // the shared bounds at runtime. The Minimum/Maximum pointer fields are
-// structurally guaranteed to match (they point to &MinSafeSearch/&MaxSafeSearch
-// directly), so only the Default string and runtime validator are tested here.
+// structurally guaranteed to match (they are constructed via new(MinSafeSearch)
+// and new(MaxSafeSearch)), so only the Default string and runtime validator
+// are tested here.
 func TestSearchParamsSafeSearchBounds(t *testing.T) {
 	t.Parallel()
 
@@ -55,16 +57,25 @@ func TestSearchParamsSafeSearchBounds(t *testing.T) {
 
 	// Runtime validator agreement: validateSafesearch must reject values
 	// outside [MinSafeSearch, MaxSafeSearch] and accept values within.
-	verifySafeSearchRejects(t, MinSafeSearch-1)
-	verifySafeSearchRejects(t, MaxSafeSearch+1)
-	verifySafeSearchAccepts(t, MinSafeSearch)
-	verifySafeSearchAccepts(t, MaxSafeSearch)
+	for _, value := range []int{MinSafeSearch - 1, MaxSafeSearch + 1} {
+		err := validateSafesearch(value)
+		if err == nil {
+			t.Errorf("validateSafesearch(%d) = nil, want error", value)
+		}
+	}
+
+	for _, value := range []int{MinSafeSearch, MaxSafeSearch} {
+		err := validateSafesearch(value)
+		if err != nil {
+			t.Errorf("validateSafesearch(%d) = %v, want nil", value, err)
+		}
+	}
 }
 
 // TestSearchParamsPagenoBounds checks that the pageno ParamDef Default
 // string matches MinPageno and that validatePagination enforces the same
 // minimum at runtime. The Minimum pointer field is structurally guaranteed
-// to match (it points to &MinPageno directly).
+// to match (constructed via new(MinPageno)).
 func TestSearchParamsPagenoBounds(t *testing.T) {
 	t.Parallel()
 
@@ -76,22 +87,38 @@ func TestSearchParamsPagenoBounds(t *testing.T) {
 
 	// validatePagination must reject values below MinPageno and accept
 	// values at the boundary.
-	verifyPagenoRejects(t, MinPageno-1)
-	verifyPagenoAccepts(t, MinPageno)
+	err := validatePagination(new(MinPageno-1), nil)
+	if err == nil {
+		t.Errorf("validatePagination(pageno=%d) = nil, want error", MinPageno-1)
+	}
+
+	err = validatePagination(new(MinPageno), nil)
+	if err != nil {
+		t.Errorf("validatePagination(pageno=%d) = %v, want nil", MinPageno, err)
+	}
 }
 
 // TestSearchParamsLimitBounds checks that validatePagination enforces the
 // shared bounds (MinResultLimit, MaxResultLimit) at runtime. The
-// Minimum/Maximum pointer fields are structurally guaranteed to match (they
-// point to &MinResultLimit/&MaxResultLimit directly).
+// Minimum/Maximum pointer fields are structurally guaranteed to match
+// (constructed via new(MinResultLimit)/new(MaxResultLimit)).
 func TestSearchParamsLimitBounds(t *testing.T) {
 	t.Parallel()
 
 	// Runtime validator agreement.
-	verifyLimitRejects(t, MinResultLimit-1)
-	verifyLimitRejects(t, MaxResultLimit+1)
-	verifyLimitAccepts(t, MinResultLimit)
-	verifyLimitAccepts(t, MaxResultLimit)
+	for _, value := range []int{MinResultLimit - 1, MaxResultLimit + 1} {
+		err := validatePagination(nil, new(value))
+		if err == nil {
+			t.Errorf("validatePagination(limit=%d) = nil, want error", value)
+		}
+	}
+
+	for _, value := range []int{MinResultLimit, MaxResultLimit} {
+		err := validatePagination(nil, new(value))
+		if err != nil {
+			t.Errorf("validatePagination(limit=%d) = %v, want nil", value, err)
+		}
+	}
 }
 
 // TestSearchParamsTimeRangeEnum is the drift guard for the time_range
@@ -104,30 +131,24 @@ func TestSearchParamsTimeRangeEnum(t *testing.T) {
 	p := findParam(t, "time_range")
 
 	want := append([]string{""}, ValidTimeRanges()...)
-
-	if len(p.Enum) != len(want) {
-		t.Fatalf("time_range Enum length = %d, want %d (got=%v, want=%v)",
-			len(p.Enum), len(want), p.Enum, want)
-	}
-
-	for i, v := range want {
-		if p.Enum[i] != v {
-			t.Errorf("time_range Enum[%d] = %q, want %q (full got=%v, want=%v)",
-				i, p.Enum[i], v, p.Enum, want)
-		}
+	if !slices.Equal(p.Enum, want) {
+		t.Fatalf("time_range Enum = %v, want %v", p.Enum, want)
 	}
 
 	// Runtime validator agreement: validateTimeRange must accept every
-	// non-empty value in ValidTimeRanges() and reject a synthetic value.
-	for _, v := range ValidTimeRanges() {
-		verifyTimeRangeAccepts(t, v)
+	// non-empty value in ValidTimeRanges() plus "" ("no restriction"),
+	// and reject a synthetic value.
+	for _, value := range append(ValidTimeRanges(), "") {
+		err := validateTimeRange(value)
+		if err != nil {
+			t.Errorf("validateTimeRange(%q) = %v, want nil", value, err)
+		}
 	}
 
-	verifyTimeRangeRejects(t, "definitely-not-a-range")
-
-	// Empty string is "no restriction" and must be accepted without
-	// consulting the map.
-	verifyTimeRangeAccepts(t, "")
+	err := validateTimeRange("definitely-not-a-range")
+	if err == nil {
+		t.Error(`validateTimeRange("definitely-not-a-range") = nil, want error`)
+	}
 }
 
 // TestValidTimeRangesReturnsDefensiveCopy guards the public accessor shape:
@@ -175,9 +196,7 @@ func TestValidateTimeRangeErrorMessageUsesValidTimeRanges(t *testing.T) {
 func TestValidatePaginationErrorMessageUsesBounds(t *testing.T) {
 	t.Parallel()
 
-	over := MaxResultLimit + 1
-
-	err := validatePagination(nil, &over)
+	err := validatePagination(nil, new(MaxResultLimit+1))
 	if err == nil {
 		t.Fatal("validatePagination(limit=MaxResultLimit+1) = nil, want error")
 	}
@@ -207,91 +226,6 @@ func TestValidateSafesearchErrorMessageUsesBounds(t *testing.T) {
 	}
 }
 
-// --- validator agreement helpers ---
-// The helpers below use plain assignment instead of inline if-init so the
-// noinlineerr linter is satisfied while keeping the table of expectations
-// readable.
-
-func verifySafeSearchRejects(t *testing.T, value int) {
-	t.Helper()
-
-	err := validateSafesearch(value)
-	if err == nil {
-		t.Errorf("validateSafesearch(%d) = nil, want error", value)
-	}
-}
-
-func verifySafeSearchAccepts(t *testing.T, value int) {
-	t.Helper()
-
-	err := validateSafesearch(value)
-	if err != nil {
-		t.Errorf("validateSafesearch(%d) = %v, want nil", value, err)
-	}
-}
-
-func verifyPagenoRejects(t *testing.T, value int) {
-	t.Helper()
-
-	pageno := value
-
-	err := validatePagination(&pageno, nil)
-	if err == nil {
-		t.Errorf("validatePagination(pageno=%d) = nil, want error", value)
-	}
-}
-
-func verifyPagenoAccepts(t *testing.T, value int) {
-	t.Helper()
-
-	pageno := value
-
-	err := validatePagination(&pageno, nil)
-	if err != nil {
-		t.Errorf("validatePagination(pageno=%d) = %v, want nil", value, err)
-	}
-}
-
-func verifyLimitRejects(t *testing.T, value int) {
-	t.Helper()
-
-	limit := value
-
-	err := validatePagination(nil, &limit)
-	if err == nil {
-		t.Errorf("validatePagination(limit=%d) = nil, want error", value)
-	}
-}
-
-func verifyLimitAccepts(t *testing.T, value int) {
-	t.Helper()
-
-	limit := value
-
-	err := validatePagination(nil, &limit)
-	if err != nil {
-		t.Errorf("validatePagination(limit=%d) = %v, want nil", value, err)
-	}
-}
-
-func verifyTimeRangeRejects(t *testing.T, value string) {
-	t.Helper()
-
-	err := validateTimeRange(value)
-	if err == nil {
-		t.Errorf("validateTimeRange(%q) = nil, want error", value)
-	}
-}
-
-func verifyTimeRangeAccepts(t *testing.T, value string) {
-	t.Helper()
-
-	err := validateTimeRange(value)
-	if err != nil {
-		t.Errorf("validateTimeRange(%q) = %v, want nil", value, err)
-	}
-}
-
 // TestSearchArgsFieldsMatchSearchParams is the drift guard that ensures every
 // ParamDef in SearchParams has a matching json-tagged field in SearchArgs,
 // and vice versa. If a new parameter is added to SearchParams without adding
@@ -311,9 +245,7 @@ func TestSearchArgsFieldsMatchSearchParams(t *testing.T) {
 		}
 
 		// Strip omitempty etc. — take only the name before comma.
-		if idx := strings.Index(tag, ","); idx >= 0 {
-			tag = tag[:idx]
-		}
+		tag, _, _ = strings.Cut(tag, ",")
 
 		argsFieldTags[tag] = true
 	}

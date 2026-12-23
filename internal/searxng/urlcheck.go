@@ -14,28 +14,28 @@ var (
 	errURLHasUserInfo       = errors.New("url must not contain userinfo (user:password@host)")
 )
 
-// validateBaseURL checks that the baseURL is valid and returns an error if not.
-func validateBaseURL(baseURL string) error {
+// validateBaseURL parses and validates baseURL, returning the parsed URL on success.
+func validateBaseURL(baseURL string) (*url.URL, error) {
 	if baseURL == "" {
-		return errBaseURLEmpty
+		return nil, errBaseURLEmpty
 	}
 
 	parsed, err := url.Parse(baseURL)
 	if err != nil {
-		return fmt.Errorf("%w: %w", errInvalidURL, err)
+		return nil, fmt.Errorf("%w: %w", errInvalidURL, err)
 	}
 
 	if parsed.Scheme != schemeHTTP && parsed.Scheme != schemeHTTPS {
-		return errUnsupportedURLScheme
+		return nil, errUnsupportedURLScheme
 	}
 
 	if parsed.Host == "" {
-		return errURLMissingHost
+		return nil, errURLMissingHost
 	}
 
 	if parsed.User != nil {
-		return errURLHasUserInfo
+		return nil, errURLHasUserInfo
 	}
 
-	return nil
+	return parsed, nil
 }

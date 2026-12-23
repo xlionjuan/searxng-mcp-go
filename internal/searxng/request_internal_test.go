@@ -406,11 +406,7 @@ func TestComputeSearchEndpoint(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := computeSearchEndpoint(tt.baseURL)
-			if err != nil {
-				t.Fatalf("computeSearchEndpoint(%q) error = %v", tt.baseURL, err)
-			}
-
+			got := computeSearchEndpoint(mustParseURL(t, tt.baseURL))
 			if got == nil {
 				t.Fatal("computeSearchEndpoint() = nil, want non-nil")
 			}
@@ -423,15 +419,6 @@ func TestComputeSearchEndpoint(t *testing.T) {
 				t.Fatalf("RawQuery = %q, want empty", got.RawQuery)
 			}
 		})
-	}
-}
-
-func TestComputeSearchEndpoint_ParseError(t *testing.T) {
-	t.Parallel()
-
-	_, err := computeSearchEndpoint("://invalid")
-	if err == nil {
-		t.Fatal("computeSearchEndpoint() error = nil, want parse error")
 	}
 }
 

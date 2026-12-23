@@ -26,15 +26,15 @@ func enforceSearchRedirectPolicy(req *http.Request, via []*http.Request) error {
 	if req.URL != nil && len(via) > 0 {
 		prev := via[len(via)-1]
 		if prev.URL != nil {
-			prevHost := hostNoDefaultPort(prev.URL.Host, prev.URL.Scheme)
-			nextHost := hostNoDefaultPort(req.URL.Host, req.URL.Scheme)
+			prevScheme := strings.ToLower(prev.URL.Scheme)
+			nextScheme := strings.ToLower(req.URL.Scheme)
+
+			prevHost := hostNoDefaultPort(prev.URL.Host, prevScheme)
+			nextHost := hostNoDefaultPort(req.URL.Host, nextScheme)
 
 			if !strings.EqualFold(nextHost, prevHost) {
 				return fmt.Errorf("%w: %s -> %s", errRedirectDifferentHost, prevHost, nextHost)
 			}
-
-			prevScheme := strings.ToLower(prev.URL.Scheme)
-			nextScheme := strings.ToLower(req.URL.Scheme)
 
 			if prevScheme == schemeHTTPS && nextScheme == schemeHTTP {
 				return fmt.Errorf("%w: %s -> %s", errRedirectSchemeDowngrade, prev.URL.Scheme, req.URL.Scheme)

@@ -12,6 +12,10 @@ import "searxng-mcp-go/internal/searxng/answer"
 // unchanged. Non-empty non-DuckDuckGo answers, including those with unknown
 // Engine, pass through.
 func deduplicateAnswers(answers []Answer, infoboxes []Infobox) []Answer {
+	if len(answers) == 0 || len(infoboxes) == 0 {
+		return answers
+	}
+
 	contents := make([]string, 0, len(infoboxes))
 	for _, ib := range infoboxes {
 		if ib.Content != "" {

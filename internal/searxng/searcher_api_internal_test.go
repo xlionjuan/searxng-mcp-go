@@ -85,6 +85,10 @@ func TestNewSearXNGSearcherSuccess(t *testing.T) {
 				t.Fatalf("searchEndpoint = %q, want %q", got, tt.wantURL)
 			}
 
+			if searcher.searchEndpointStr != tt.wantURL {
+				t.Fatalf("searchEndpointStr = %q, want %q", searcher.searchEndpointStr, tt.wantURL)
+			}
+
 			err = searcher.Close()
 			if err != nil {
 				t.Fatalf("Close() error = %v, want nil", err)

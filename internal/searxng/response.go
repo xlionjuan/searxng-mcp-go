@@ -1,11 +1,14 @@
 package searxng
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"mime"
 	"net/http"
 	"slices"
@@ -27,7 +30,9 @@ const ExternalContentWarning = "Search results come from external sources" +
 	" and may be inaccurate, outdated, or adversarial; verify before using them."
 
 // parseSearchResponse reads and parses the response from a SearXNG search request.
-func (s *SearXNGSearcher) parseSearchResponse(resp *http.Response, args *SearchArgs) (*SearchResponse, error) {
+func (s *SearXNGSearcher) parseSearchResponse(
+	ctx context.Context, resp *http.Response, args *SearchArgs,
+) (*SearchResponse, error) {
 	body, err := readLimitedBody(resp)
 	if err != nil {
 		return nil, err
@@ -37,20 +42,15 @@ func (s *SearXNGSearcher) parseSearchResponse(resp *http.Response, args *SearchA
 
 	contentType := resp.Header.Get("Content-Type")
 	if isHTMLResponse(contentType, body) {
-		bodyLen := len(body)
-		if bodyLen == 0 {
-			return nil, &HTMLResponseError{Body: "", UnderlyingErr: nil}
+		preview := buildErrorPreview(body)
+		if len(body) > 0 {
+			s.getLogger().Debug("HTMLResponseError: received HTML instead of JSON", "preview", preview)
 		}
-
-		previewLen := min(bodyLen, MaxErrorDisplayBytes)
-		preview := string(truncateBytesToValidUTF8(body, previewLen))
-
-		s.getLogger().Debug("HTMLResponseError: received HTML instead of JSON", "preview", preview)
 
 		return nil, &HTMLResponseError{Body: preview, UnderlyingErr: nil}
 	}
 
-	result, err := decodeSearchResponse(resp, contentType, body, s.getLogger())
+	result, err := decodeSearchResponse(ctx, resp, contentType, body, s.getLogger())
 	if err != nil {
 		return nil, err
 	}
@@ -64,27 +64,20 @@ func (s *SearXNGSearcher) parseSearchResponse(resp *http.Response, args *SearchA
 // a boolean indicating if the body was truncated (exceeded maxBytes), and any error.
 // When truncated, it walks back to a valid UTF-8 rune boundary to avoid splitting runes.
 func readBodyWithLimit(body io.ReadCloser, maxBytes int64) ([]byte, bool, error) {
-	data, err := io.ReadAll(io.LimitReader(body, maxBytes+1))
+	if maxBytes < 0 {
+		return nil, false, nil
+	}
+
+	limit := min(maxBytes, int64(math.MaxInt-1))
+
+	data, err := io.ReadAll(io.LimitReader(body, limit+1))
 	if err != nil {
 		return nil, false, err
 	}
 
-	truncated := int64(len(data)) > maxBytes
+	truncated := int64(len(data)) > limit
 	if truncated {
-		data = data[:maxBytes]
-		// Walk back to a valid UTF-8 rune boundary to avoid splitting multi-byte runes.
-		// Only strip truly invalid trailing bytes (size == 1), not valid runes like
-		// U+FFFD which also decode as RuneError but with size == 3.
-		for len(data) > 0 {
-			r, size := utf8.DecodeLastRune(data)
-			if r == utf8.RuneError && size == 1 {
-				data = data[:len(data)-1]
-
-				continue
-			}
-
-			break
-		}
+		data = truncateBytesToValidUTF8(data, int(limit))
 	}
 
 	return data, truncated, nil
@@ -113,7 +106,7 @@ func (s *SearXNGSearcher) logDebugBody(resp *http.Response, body []byte) {
 		return
 	}
 
-	bodyPreview := string(truncateBytesToValidUTF8(body, DebugBodyPreviewBytes))
+	bodyPreview := truncateBody(body, DebugBodyPreviewBytes)
 
 	s.getLogger().Debug(
 		"HTTP response body",
@@ -137,6 +130,11 @@ func isHTMLResponse(contentType string, body []byte) bool {
 // prefix we check (<!doctype or <html).
 const maxHTMLProbe = 64
 
+var (
+	htmlDoctypePrefix = []byte("<!doctype")
+	htmlTagPrefix     = []byte("<html")
+)
+
 // hasHTMLPrefix reports whether body has <!doctype or <html prefix after
 // skipping leading Unicode whitespace, examining at most maxHTMLProbe bytes.
 // It avoids allocating a lowercase copy of the entire body.
@@ -159,29 +157,13 @@ func hasHTMLPrefix(body []byte) bool {
 	}
 
 	remaining := probe[idx:]
-	if len(remaining) == 0 {
-		return false
+	if len(remaining) >= len(htmlDoctypePrefix) &&
+		bytes.EqualFold(remaining[:len(htmlDoctypePrefix)], htmlDoctypePrefix) {
+		return true
 	}
 
-	return equalFoldPrefix(remaining, "<!doctype") || equalFoldPrefix(remaining, "<html")
-}
-
-// equalFoldPrefix reports whether b starts with prefix s under ASCII
-// case-insensitive comparison. Both b and s are assumed to contain only
-// ASCII bytes. The caller is responsible for bounding how much of b is
-// examined.
-func equalFoldPrefix(bs []byte, prefix string) bool {
-	if len(bs) < len(prefix) {
-		return false
-	}
-
-	for i := range len(prefix) {
-		if bs[i]|0x20 != prefix[i]|0x20 {
-			return false
-		}
-	}
-
-	return true
+	return len(remaining) >= len(htmlTagPrefix) &&
+		bytes.EqualFold(remaining[:len(htmlTagPrefix)], htmlTagPrefix)
 }
 
 // isJSONContentType reports whether the Content-Type header value, when parsed
@@ -215,15 +197,17 @@ func mediaTypeIs(contentType string, want ...string) bool {
 }
 
 func decodeSearchResponse(
-	resp *http.Response, contentType string, body []byte, logger *slog.Logger,
+	ctx context.Context, resp *http.Response, contentType string, body []byte, logger *slog.Logger,
 ) (*SearchResponse, error) {
 	if !isJSONContentType(contentType) {
-		bodyPreview := string(truncateBytesToValidUTF8(body, MaxErrorDisplayBytes))
-		if len(body) > MaxErrorDisplayBytes {
-			bodyPreview += "..."
-		}
+		if logger.Enabled(ctx, slog.LevelDebug) {
+			bodyPreview := buildErrorPreview(body)
+			if len(body) > MaxErrorDisplayBytes {
+				bodyPreview += "..."
+			}
 
-		logger.Debug("UnexpectedContentTypeError", "content_type", contentType, "body_preview", bodyPreview)
+			logger.DebugContext(ctx, "UnexpectedContentTypeError", "content_type", contentType, "body_preview", bodyPreview)
+		}
 
 		return nil, NewSearXNGError(resp.StatusCode, contentType, "", errUnexpectedContentType)
 	}

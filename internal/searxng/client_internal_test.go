@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -42,27 +41,41 @@ func TestValidateBaseURL(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := validateBaseURL(tt.url)
-			if tt.wantErr == "" {
-				if err != nil {
-					t.Fatalf("validateBaseURL(%q) = %v, want nil", tt.url, err)
-				}
-
-				return
-			}
-
-			if err == nil {
-				t.Fatalf("validateBaseURL(%q) = nil, want error containing %q", tt.url, tt.wantErr)
-			}
-
-			if !strings.Contains(err.Error(), tt.wantErr) {
-				t.Fatalf("validateBaseURL(%q) = %q, want error containing %q", tt.url, err.Error(), tt.wantErr)
-			}
+			assertValidateBaseURL(t, tt.url, tt.wantErr)
 		})
 	}
 }
 
-// --- isPrivateHost / isPrivateIPv4 / isPrivateIPv6 tests ---
+func assertValidateBaseURL(t *testing.T, rawURL, wantErr string) {
+	t.Helper()
+
+	parsed, err := validateBaseURL(rawURL)
+	if wantErr == "" {
+		if err != nil {
+			t.Fatalf("validateBaseURL(%q) = %v, want nil", rawURL, err)
+		}
+
+		if parsed == nil {
+			t.Fatalf("validateBaseURL(%q) parsed URL = nil, want non-nil", rawURL)
+		}
+
+		return
+	}
+
+	if err == nil {
+		t.Fatalf("validateBaseURL(%q) = nil, want error containing %q", rawURL, wantErr)
+	}
+
+	if parsed != nil {
+		t.Fatalf("validateBaseURL(%q) parsed URL = %v, want nil on error", rawURL, parsed)
+	}
+
+	if !strings.Contains(err.Error(), wantErr) {
+		t.Fatalf("validateBaseURL(%q) = %q, want error containing %q", rawURL, err.Error(), wantErr)
+	}
+}
+
+// --- isPrivateHost IPv4 / IPv6 tests ---
 
 func TestIsPrivateHost(t *testing.T) {
 	t.Parallel()
@@ -112,6 +125,9 @@ func TestIsPrivateHost(t *testing.T) {
 		{name: "public with port", host: "example.com:443", want: false},
 		{name: "IPv6 link-local with raw zone id", host: "fe80::1%eth0", want: true},
 		{name: "bracketed IPv6 with raw zone id and port", host: "[fe80::1%eth0]:8080", want: true},
+		{name: "IPv4-mapped IPv6 loopback", host: "::ffff:127.0.0.1", want: true},
+		{name: "bracketed IPv4-mapped IPv6 private with port", host: "[::ffff:10.0.0.1]:8080", want: true},
+		{name: "IPv4-mapped IPv6 public", host: "::ffff:8.8.8.8", want: false},
 		{name: "non-RFC suffix with port", host: "printer.local:8080", want: false},
 	}
 
@@ -173,13 +189,8 @@ func TestIsPrivateIPv4(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			ip := net.ParseIP(tt.ip).To4()
-			if ip == nil {
-				t.Fatalf("net.ParseIP(%q) returned nil", tt.ip)
-			}
-
-			if got := isPrivateIPv4(ip); got != tt.want {
-				t.Fatalf("isPrivateIPv4(%q) = %v, want %v", tt.ip, got, tt.want)
+			if got := isPrivateHost(tt.ip); got != tt.want {
+				t.Fatalf("isPrivateHost(%q) = %v, want %v", tt.ip, got, tt.want)
 			}
 		})
 	}
@@ -201,6 +212,8 @@ func TestIsPrivateIPv6(t *testing.T) {
 		{name: "unspecified ::", ip: "::", want: true},
 		{name: "multicast ff02::1", ip: "ff02::1", want: true},
 		{name: "multicast ff00::", ip: "ff00::", want: true},
+		{name: "IPv4-mapped loopback", ip: "::ffff:127.0.0.1", want: true},
+		{name: "IPv4-mapped public", ip: "::ffff:8.8.8.8", want: false},
 		{name: "global 2001::", ip: "2001:4860:4860::8888", want: false},
 		{name: "global 2607::", ip: "2607:f8b0::1", want: false},
 	}
@@ -209,13 +222,8 @@ func TestIsPrivateIPv6(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			ip := net.ParseIP(tt.ip)
-			if ip == nil {
-				t.Fatalf("net.ParseIP(%q) returned nil", tt.ip)
-			}
-
-			if got := isPrivateIPv6(ip); got != tt.want {
-				t.Fatalf("isPrivateIPv6(%q) = %v, want %v", tt.ip, got, tt.want)
+			if got := isPrivateHost(tt.ip); got != tt.want {
+				t.Fatalf("isPrivateHost(%q) = %v, want %v", tt.ip, got, tt.want)
 			}
 		})
 	}
@@ -473,6 +481,36 @@ func TestEnforceSearchRedirectPolicy(t *testing.T) {
 		err := enforceSearchRedirectPolicy(req, via)
 		if err != nil {
 			t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil for no-port → :80 redirect", err)
+		}
+	})
+
+	t.Run("allow uppercase HTTPS :443 to no-port (same host, default port stripped)", func(t *testing.T) {
+		t.Parallel()
+
+		// Construct url.URL directly so Scheme retains uppercase letters
+		// (url.Parse lowercases Scheme automatically).
+		req := &http.Request{URL: &url.URL{Scheme: "HTTPS", Host: "search.example.com", Path: "/result"}}
+		via := []*http.Request{
+			{URL: &url.URL{Scheme: "HTTPS", Host: "search.example.com:443", Path: "/search"}},
+		}
+
+		err := enforceSearchRedirectPolicy(req, via)
+		if err != nil {
+			t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil for uppercase HTTPS :443 -> no-port", err)
+		}
+	})
+
+	t.Run("allow uppercase HTTP :80 to no-port (same host, default port stripped)", func(t *testing.T) {
+		t.Parallel()
+
+		req := &http.Request{URL: &url.URL{Scheme: "HTTP", Host: "search.example.com", Path: "/result"}}
+		via := []*http.Request{
+			{URL: &url.URL{Scheme: "HTTP", Host: "search.example.com:80", Path: "/search"}},
+		}
+
+		err := enforceSearchRedirectPolicy(req, via)
+		if err != nil {
+			t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil for uppercase HTTP :80 -> no-port", err)
 		}
 	})
 
@@ -1039,19 +1077,82 @@ func TestNewHTTPClient_ProxyServerRouting(t *testing.T) {
 	}
 }
 
-// --- getDefaultHTTPClient tests ---
+// --- buildSearchHTTPClient ownership tests ---
 
-func TestGetDefaultHTTPClient(t *testing.T) {
+func TestBuildSearchHTTPClient_TransportOwnership(t *testing.T) {
 	t.Parallel()
 
-	c1 := getDefaultHTTPClient()
-	c2 := getDefaultHTTPClient()
+	t.Run("default client owns transport", func(t *testing.T) {
+		t.Parallel()
 
-	if c1 != c2 {
-		t.Fatal("getDefaultHTTPClient() should return the same singleton instance")
-	}
+		cfg := (&Config{SearXNGURL: "https://search.example.com"}).Normalize()
 
-	if c1.Timeout != DefaultTimeout {
-		t.Fatalf("Timeout = %v, want %v", c1.Timeout, DefaultTimeout)
-	}
+		client, ownsTransport := buildSearchHTTPClient(cfg)
+		if !ownsTransport {
+			t.Fatal("ownsTransport = false, want true when Config.HTTPClient is nil")
+		}
+
+		if client.Timeout != DefaultTimeout {
+			t.Fatalf("Timeout = %v, want %v", client.Timeout, DefaultTimeout)
+		}
+
+		transport, ok := client.Transport.(*http.Transport)
+		if !ok {
+			t.Fatal("Transport is not *http.Transport")
+		}
+
+		if transport.TLSHandshakeTimeout != transportTLSHandshakeTimeout {
+			t.Fatalf("TLSHandshakeTimeout = %v, want %v", transport.TLSHandshakeTimeout, transportTLSHandshakeTimeout)
+		}
+	})
+
+	t.Run("custom client does not own transport and preserves CheckRedirect", func(t *testing.T) {
+		t.Parallel()
+
+		customRedirectCalled := false
+		customTransport := &http.Transport{}
+		customClient := &http.Client{
+			Timeout:   15 * time.Second,
+			Transport: customTransport,
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				customRedirectCalled = true
+
+				return nil
+			},
+		}
+
+		searcher, err := NewSearXNGSearcher(&Config{
+			SearXNGURL: "https://search.example.com",
+			HTTPClient: customClient,
+		}, false)
+		if err != nil {
+			t.Fatalf("NewSearXNGSearcher() error = %v", err)
+		}
+
+		if searcher.ownsTransport {
+			t.Fatal("ownsTransport = true, want false for caller-provided HTTPClient")
+		}
+
+		if searcher.client.Transport != customTransport {
+			t.Fatal("searcher.client.Transport does not match caller-provided transport")
+		}
+
+		// Same-host redirect passes enforceSearchRedirectPolicy and delegates to original CheckRedirect.
+		sameHostReq := &http.Request{URL: mustParseURL(t, "https://search.example.com/result")}
+		via := []*http.Request{{URL: mustParseURL(t, "https://search.example.com/search")}}
+
+		err = searcher.client.CheckRedirect(sameHostReq, via)
+		if err != nil {
+			t.Fatalf("CheckRedirect(same host) error = %v, want nil", err)
+		}
+
+		if !customRedirectCalled {
+			t.Fatal("caller-provided CheckRedirect was not invoked after policy check passed")
+		}
+
+		err = searcher.Close()
+		if err != nil {
+			t.Fatalf("Close() error = %v, want nil", err)
+		}
+	})
 }

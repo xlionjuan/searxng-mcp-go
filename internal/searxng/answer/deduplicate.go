@@ -1,6 +1,9 @@
 package answer
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 const dedupPrefixRunes = 200
 
@@ -18,15 +21,12 @@ const dedupPrefixRunes = 200
 // suffix stripping and 200-rune substring heuristic are specific to the
 // DuckDuckGo Wikipedia duplicate pattern.
 func DeduplicateAnswers(answers []Answer, infoboxContents []string) []Answer {
-	// Move collectInfoboxText (content filtering) inline.
-	filteredContents := make([]string, 0, len(infoboxContents))
-	for _, text := range infoboxContents {
-		if text != "" {
-			filteredContents = append(filteredContents, text)
-		}
+	if len(answers) == 0 || len(infoboxContents) == 0 {
+		return answers
 	}
 
-	if len(answers) == 0 || len(filteredContents) == 0 {
+	filteredContents := filterNonEmpty(infoboxContents)
+	if len(filteredContents) == 0 {
 		return answers
 	}
 
@@ -53,6 +53,21 @@ func DeduplicateAnswers(answers []Answer, infoboxContents []string) []Answer {
 		}
 
 		filtered = append(filtered, ans)
+	}
+
+	return filtered
+}
+
+func filterNonEmpty(items []string) []string {
+	if !slices.Contains(items, "") {
+		return items
+	}
+
+	filtered := make([]string, 0, len(items))
+	for _, item := range items {
+		if item != "" {
+			filtered = append(filtered, item)
+		}
 	}
 
 	return filtered

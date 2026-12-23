@@ -51,10 +51,7 @@ func TestSearch_NilSearcherCtx(t *testing.T) {
 	t.Run("nil searcherCtx does not panic", func(t *testing.T) {
 		t.Parallel()
 
-		endpoint, err := computeSearchEndpoint("https://search.example.com")
-		if err != nil {
-			t.Fatalf("computeSearchEndpoint() error = %v", err)
-		}
+		endpoint := computeSearchEndpoint(mustParseURL(t, "https://search.example.com"))
 
 		s := &SearXNGSearcher{
 			client: &http.Client{
@@ -454,8 +451,8 @@ func TestSearch_RedactsPOSTRedirectErrorURL(t *testing.T) {
 		t.Fatalf("Search() error = %v, want errRedirectMethodChanged in chain", err)
 	}
 
-	var urlErr *url.Error
-	if !errors.As(err, &urlErr) {
+	urlErr, ok := errors.AsType[*url.Error](err)
+	if !ok {
 		t.Fatalf("Search() error type = %T, want *url.Error in chain", err)
 	}
 
@@ -551,8 +548,8 @@ func TestSearch_RedactsNestedGETFallbackErrorURLs(t *testing.T) {
 		t.Fatalf("Search() error = %v, want original nested *url.Error identity in chain", err)
 	}
 
-	var urlErr *url.Error
-	if !errors.As(err, &urlErr) {
+	urlErr, ok := errors.AsType[*url.Error](err)
+	if !ok {
 		t.Fatalf("Search() error type = %T, want *url.Error in chain", err)
 	}
 
@@ -560,8 +557,8 @@ func TestSearch_RedactsNestedGETFallbackErrorURLs(t *testing.T) {
 		t.Fatalf("original outer url.Error.URL = %q, want fallback query preserved internally", urlErr.URL)
 	}
 
-	var searxErr *SearXNGError
-	if !errors.As(err, &searxErr) {
+	searxErr, ok := errors.AsType[*SearXNGError](err)
+	if !ok {
 		t.Fatalf("Search() error type = %T, want *SearXNGError in chain", err)
 	}
 
@@ -842,8 +839,8 @@ func TestSearch_ErrUseLastResponseBodyOwnership(t *testing.T) {
 		t.Fatalf("Search() result = %#v, want nil", result)
 	}
 
-	var searxErr *SearXNGError
-	if !errors.As(err, &searxErr) {
+	searxErr, ok := errors.AsType[*SearXNGError](err)
+	if !ok {
 		t.Fatalf("Search() error type = %T, want *SearXNGError", err)
 	}
 
@@ -879,8 +876,8 @@ func TestSearch_NonOKStatus(t *testing.T) {
 			t.Fatal("Search() error = nil, want error for 400")
 		}
 
-		var searxErr *SearXNGError
-		if !errors.As(err, &searxErr) {
+		searxErr, ok := errors.AsType[*SearXNGError](err)
+		if !ok {
 			t.Fatalf("error type = %T, want *SearXNGError", err)
 		}
 
@@ -1039,9 +1036,9 @@ func TestSearch_GETfallbackErrorPreservesStatusCode(t *testing.T) {
 
 		// The SearXNGError inside the error chain must preserve the original 405 status code
 		// (not 0 from an unnecessary outer NewSearXNGError wrapper).
-		var searxErr *SearXNGError
-		if !errors.As(err, &searxErr) {
-			t.Fatalf("error type = %T, want *SearXNGError accessible via errors.As", err)
+		searxErr, ok := errors.AsType[*SearXNGError](err)
+		if !ok {
+			t.Fatalf("error type = %T, want *SearXNGError accessible via errors.AsType", err)
 		}
 
 		if searxErr.StatusCode != http.StatusMethodNotAllowed {

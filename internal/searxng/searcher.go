@@ -1,13 +1,15 @@
 package searxng
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,15 +17,12 @@ import (
 )
 
 var (
-	errSearcherConfigRequired   = errors.New("newSearXNGSearcher: config cannot be nil")
-	errSearcherURLParseInternal = errors.New(
-		"newSearXNGSearcher: url.Parse failed after validateBaseURL passed (internal error)",
-	)
-	errRequestCreateFailed = errors.New("failed to create request")
-	errSearchRequestFailed = errors.New("failed to execute search request")
-	errErrorBodyTooLarge   = errors.New("error response body exceeded maximum size limit")
-	errSearchEmptyResults  = errors.New("search returned empty results after all retries")
-	errGETFallbackUsed     = errors.New(
+	errSearcherConfigRequired = errors.New("newSearXNGSearcher: config cannot be nil")
+	errRequestCreateFailed    = errors.New("failed to create request")
+	errSearchRequestFailed    = errors.New("failed to execute search request")
+	errErrorBodyTooLarge      = errors.New("error response body exceeded maximum size limit")
+	errSearchEmptyResults     = errors.New("search returned empty results after all retries")
+	errGETFallbackUsed        = errors.New(
 		"GET fallback was used; search query parameters may have been sent in the request URL",
 	)
 	errNilFinishResponse = errors.New("finishResponse: nil http.Response")
@@ -36,16 +35,17 @@ const getFallbackLogRisk = "Search query parameters may be sent in upstream URLs
 //
 //nolint:containedctx // lifecycle context canceled on Close(), propagated via AfterFunc
 type SearXNGSearcher struct {
-	client           *http.Client // Configurable HTTP client
-	searchEndpoint   *url.URL     // Precomputed /search endpoint URL; cloned per request
-	debug            bool         // When true, enables verbose HTTP request/response logging
-	logger           *slog.Logger // Logger for warnings and debug output; nil = slog.Default()
-	searcherCtx      context.Context
-	searcherCancel   context.CancelFunc
-	closeOnce        sync.Once
-	retryStrategy    *exponentialBackoffStrategy
-	ownsTransport    bool // true if the searcher created its own transport (safe to close)
-	allowGETFallback bool
+	client            *http.Client // Configurable HTTP client
+	searchEndpoint    *url.URL     // Precomputed /search endpoint URL
+	searchEndpointStr string       // Cached searchEndpoint.String() to avoid per-request formatting
+	debug             bool         // When true, enables verbose HTTP request/response logging
+	logger            *slog.Logger // Logger for warnings and debug output; nil = slog.Default()
+	searcherCtx       context.Context
+	searcherCancel    context.CancelFunc
+	closeOnce         sync.Once
+	retryStrategy     *exponentialBackoffStrategy
+	ownsTransport     bool // true if the searcher created its own transport (safe to close)
+	allowGETFallback  bool
 
 	// retryWaitHook is a test-only hook called immediately before retryWait.
 	// It allows tests to synchronize at the point where the retry loop has
@@ -54,8 +54,8 @@ type SearXNGSearcher struct {
 }
 
 // NewSearXNGSearcher creates a new SearXNGSearcher with the given configuration.
-// Returns an error if cfg is nil, cfg.Validate fails, the base URL is empty
-// or invalid, or endpoint construction fails internally.
+// Returns an error if cfg is nil, cfg.Validate fails, or the base URL is empty
+// or invalid.
 func NewSearXNGSearcher(cfg *Config, debug bool) (*SearXNGSearcher, error) {
 	if cfg == nil {
 		return nil, errSearcherConfigRequired
@@ -70,25 +70,16 @@ func NewSearXNGSearcher(cfg *Config, debug bool) (*SearXNGSearcher, error) {
 	// Normalize config: apply safe defaults for zero values
 	cfg = cfg.Normalize()
 
-	baseURL := cfg.SearXNGURL
-
-	err = validateBaseURL(baseURL)
+	parsedURL, err := validateBaseURL(cfg.SearXNGURL)
 	if err != nil {
 		return nil, fmt.Errorf("newSearXNGSearcher: %w", err)
 	}
 
-	// Precompute the /search endpoint URL once so per-request construction
-	// only has to clone the result. computeSearchEndpoint may still fail
-	// after validateBaseURL (defensive); surface that as an internal error.
-	searchEndpoint, err := computeSearchEndpoint(baseURL)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errSearcherURLParseInternal, err)
-	}
+	// Precompute the /search endpoint URL and its formatted string once so
+	// per-request construction does not re-parse or re-format the base URL.
+	searchEndpoint := computeSearchEndpoint(parsedURL)
 
-	logger := slog.Default()
-	if cfg.Logger != nil {
-		logger = cfg.Logger
-	}
+	logger := cmp.Or(cfg.Logger, slog.Default())
 
 	if searchEndpoint.Scheme == schemeHTTP && !isPrivateHost(searchEndpoint.Host) {
 		logger.Warn("Using HTTP for non-private host. " +
@@ -103,13 +94,14 @@ func NewSearXNGSearcher(cfg *Config, debug bool) (*SearXNGSearcher, error) {
 	client, ownsTransport := buildSearchHTTPClient(cfg)
 
 	searcher := &SearXNGSearcher{
-		client:           client,
-		searchEndpoint:   searchEndpoint,
-		debug:            debug,
-		logger:           logger,
-		retryStrategy:    newExponentialBackoffStrategy(cfg.MaxRetries, cfg.RetryDelay, cfg.MaxRetryDelay),
-		ownsTransport:    ownsTransport,
-		allowGETFallback: cfg.AllowGETFallback,
+		client:            client,
+		searchEndpoint:    searchEndpoint,
+		searchEndpointStr: searchEndpoint.String(),
+		debug:             debug,
+		logger:            logger,
+		retryStrategy:     newExponentialBackoffStrategy(cfg.MaxRetries, cfg.RetryDelay, cfg.MaxRetryDelay),
+		ownsTransport:     ownsTransport,
+		allowGETFallback:  cfg.AllowGETFallback,
 	}
 	searcher.searcherCtx, searcher.searcherCancel = context.WithCancel(context.Background())
 
@@ -121,42 +113,31 @@ func NewSearXNGSearcher(cfg *Config, debug bool) (*SearXNGSearcher, error) {
 // It returns the client and whether the searcher owns it (and so must close
 // its idle connections on Close).
 func buildSearchHTTPClient(cfg *Config) (*http.Client, bool) {
-	client := cfg.HTTPClient
-
-	var ownsTransport bool
-
-	if client != nil {
-		originalCheckRedirect := client.CheckRedirect
-		wrapped := *client
-		wrapped.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-			err := enforceSearchRedirectPolicy(req, via)
-			if err != nil {
-				return err
-			}
-
-			if originalCheckRedirect != nil {
-				return originalCheckRedirect(req, via)
-			}
-
-			return nil
-		}
-		client = &wrapped
-	} else {
-		if cfg.Timeout > 0 {
-			client = newHTTPClient(cfg.Timeout)
-			ownsTransport = true
-		} else {
-			client = getDefaultHTTPClient()
-			// ownsTransport remains false — we do not own the shared singleton
-		}
+	if cfg.HTTPClient == nil {
+		return newHTTPClient(cfg.Timeout), true
 	}
 
-	return client, ownsTransport
+	originalCheckRedirect := cfg.HTTPClient.CheckRedirect
+	wrapped := *cfg.HTTPClient
+	wrapped.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		err := enforceSearchRedirectPolicy(req, via)
+		if err != nil {
+			return err
+		}
+
+		if originalCheckRedirect != nil {
+			return originalCheckRedirect(req, via)
+		}
+
+		return nil
+	}
+
+	return &wrapped, false
 }
 
 // Close releases resources held by the searcher and cancels in-flight searches.
-// Close is safe to call on searchers that use a shared default client —
-// it will skip closing idle connections on transports it does not own.
+// Close is safe to call on searchers using caller-provided HTTP clients —
+// it skips closing idle connections on transports it does not own.
 func (s *SearXNGSearcher) Close() error {
 	s.closeOnce.Do(func() {
 		if s.searcherCancel != nil {
@@ -192,15 +173,13 @@ func (s *SearXNGSearcher) Search(ctx context.Context, args *SearchArgs) (*Search
 }
 
 // searchWithRetries runs the retry loop for a single search.
-//
-//nolint:gocognit // retry orchestration: attempt, classification, error tracking, and wait
 func (s *SearXNGSearcher) searchWithRetries(ctx context.Context, args *SearchArgs) (*SearchResponse, error) {
 	var lastErr error
 
 	maxRetries := s.retryStrategy.MaxRetries()
 
-	for attempt := 0; attempt <= maxRetries; attempt++ {
-		resp, _, err := s.doSearchAttempt(ctx, args)
+	for attempt := range maxRetries + 1 {
+		resp, err := s.doSearchAttempt(ctx, args)
 
 		ar, classifyErr := s.classifyAttempt(ctx, attempt, maxRetries, resp, err, args)
 		if classifyErr != nil {
@@ -218,25 +197,10 @@ func (s *SearXNGSearcher) searchWithRetries(ctx context.Context, args *SearchArg
 		trackErr := attemptError(err, ar)
 
 		shouldRetry, delay := s.retryStrategy.ShouldRetry(ctx, attempt, ar.outcome)
-
 		if !shouldRetry {
-			if trackErr == nil && ctx.Err() != nil {
-				trackErr = ctx.Err()
-			}
-
-			direct, termErr := s.resolveTerminalOutcome(resp, args, trackErr)
-			if direct {
-				return nil, termErr
-			}
-
-			if termErr != nil {
-				lastErr = termErr
-			}
-
-			break
+			return nil, s.resolveTerminalOutcome(ctx, resp, args, trackErr, lastErr)
 		}
 
-		// Track last error for final wrapping
 		lastErr = trackErr
 
 		s.logDebugRetry(attempt, maxRetries+1, delay, lastErr)
@@ -245,9 +209,7 @@ func (s *SearXNGSearcher) searchWithRetries(ctx context.Context, args *SearchArg
 
 		waitErr := s.waitForRetry(ctx, delay)
 		if waitErr != nil {
-			lastErr = waitErr
-
-			break
+			return nil, wrapSearchError(waitErr)
 		}
 	}
 
@@ -274,28 +236,30 @@ func attemptError(err error, ar *attemptResult) error {
 	return nil
 }
 
-// resolveTerminalOutcome handles a final (non-retried) attempt. It returns
-// whether the error must short-circuit the retry loop (a direct
-// finishResponse failure) and the error to record as the last error (which
-// the retry loop wraps) otherwise.
+// resolveTerminalOutcome produces the final error for a non-retried attempt.
 func (s *SearXNGSearcher) resolveTerminalOutcome(
+	ctx context.Context,
 	resp *http.Response,
 	args *SearchArgs,
-	trackErr error,
-) (bool, error) {
+	trackErr, lastErr error,
+) error {
+	if trackErr == nil {
+		trackErr = ctx.Err()
+	}
+
 	if trackErr != nil {
 		closeResponseBody(resp, s.getLogger())
 
-		return false, trackErr
+		return wrapSearchError(trackErr)
 	}
 
 	if resp != nil && resp.StatusCode != http.StatusOK {
-		_, finishErr := s.finishResponse(resp, args)
+		_, finishErr := s.finishResponse(ctx, resp, args)
 
-		return true, finishErr
+		return finishErr
 	}
 
-	return false, nil
+	return wrapSearchError(lastErr)
 }
 
 // waitForRetry invokes the test-only retryWaitHook (used to verify
@@ -372,7 +336,7 @@ func (s *SearXNGSearcher) classifyAttempt(
 		return &attemptResult{outcome: classifyOutcome(ctx, attempt, maxRetries, resp, nil, false)}, nil
 	}
 
-	result, finishErr := s.finishResponse(resp, args)
+	result, finishErr := s.finishResponse(ctx, resp, args)
 
 	// finishResponse closed resp.Body via defer; nil it so the retry
 	// loop does not close the same body a second time.
@@ -402,7 +366,9 @@ func (s *SearXNGSearcher) classifyAttempt(
 // path inside Search never reaches here with a nil response, but guarding
 // the field makes the function robust against future refactors and
 // self-documents the precondition.
-func (s *SearXNGSearcher) finishResponse(resp *http.Response, args *SearchArgs) (*SearchResponse, error) {
+func (s *SearXNGSearcher) finishResponse(
+	ctx context.Context, resp *http.Response, args *SearchArgs,
+) (*SearchResponse, error) {
 	if resp == nil {
 		return nil, errNilFinishResponse
 	}
@@ -413,13 +379,13 @@ func (s *SearXNGSearcher) finishResponse(resp *http.Response, args *SearchArgs) 
 		return nil, s.handleNonOKResponse(resp)
 	}
 
-	return s.parseSearchResponse(resp, args)
+	return s.parseSearchResponse(ctx, resp, args)
 }
 
-func (s *SearXNGSearcher) doSearchAttempt(ctx context.Context, args *SearchArgs) (*http.Response, string, error) {
+func (s *SearXNGSearcher) doSearchAttempt(ctx context.Context, args *SearchArgs) (*http.Response, error) {
 	postReq, postBodyStr, err := s.buildSearchRequest(ctx, args)
 	if err != nil {
-		return nil, postBodyStr, err
+		return nil, err
 	}
 
 	s.logDebugRequest(postReq, postBodyStr)
@@ -434,7 +400,7 @@ func (s *SearXNGSearcher) doSearchAttempt(ctx context.Context, args *SearchArgs)
 		resp, err = s.executeGETfallback(ctx, resp, postReq, postBodyStr)
 	}
 
-	return resp, postBodyStr, err
+	return resp, err
 }
 
 // redactedHTTPError keeps the original HTTP error available for errors.Is and
@@ -461,14 +427,10 @@ func (s *SearXNGSearcher) doHTTP(req *http.Request) (*http.Response, error) {
 		return resp, nil
 	}
 
-	if resp != nil {
-		// http.Client.Do returns both values only when CheckRedirect rejects a
-		// redirect. The client has already closed resp.Body, so retaining resp
-		// would give its body a second owner.
-		resp = nil
-	}
-
-	return resp, redactHTTPError(err)
+	// http.Client.Do returns both values only when CheckRedirect rejects a
+	// redirect, in which case http.Client has already closed resp.Body.
+	// Discard resp so its body does not get a second owner.
+	return nil, redactHTTPError(err)
 }
 
 func redactHTTPError(err error) error {
@@ -483,19 +445,12 @@ func redactHTTPError(err error) error {
 		return err
 	}
 
-	urls := make([]string, 0, len(redactions))
-	for rawURL := range redactions {
-		urls = append(urls, rawURL)
-	}
+	urls := slices.Collect(maps.Keys(redactions))
 
 	// Replace longer URLs first so a URL that prefixes another target cannot
 	// leave the longer target's remaining query parameters visible.
-	sort.Slice(urls, func(i, j int) bool {
-		if len(urls[i]) == len(urls[j]) {
-			return urls[i] < urls[j]
-		}
-
-		return len(urls[i]) > len(urls[j])
+	slices.SortFunc(urls, func(left, right string) int {
+		return cmp.Or(cmp.Compare(len(right), len(left)), cmp.Compare(left, right))
 	})
 
 	originalMessage := err.Error()
@@ -569,7 +524,7 @@ func (s *SearXNGSearcher) logDebugRequest(req *http.Request, body string) {
 		return
 	}
 
-	bodyPreview := string(truncateBytesToValidUTF8([]byte(body), DebugBodyPreviewBytes))
+	bodyPreview := truncateStringToValidUTF8(body, DebugBodyPreviewBytes)
 
 	s.getLogger().Debug(
 		"HTTP request",
@@ -631,7 +586,7 @@ func (s *SearXNGSearcher) executeGETfallback(
 
 	closeResponseBody(resp, s.getLogger())
 
-	getURL := *postReq.URL
+	getURL := postReq.URL.Clone()
 	getURL.RawQuery = postBodyStr
 
 	//nolint:gosec // GET fallback reuses the validated SearXNG base URL and only changes query parameters.
@@ -677,7 +632,7 @@ func (s *SearXNGSearcher) handleNonOKResponse(resp *http.Response) error {
 	}
 
 	if s.debug {
-		errBodyPreview := string(truncateBytesToValidUTF8(body, DebugBodyPreviewBytes))
+		errBodyPreview := truncateBody(body, DebugBodyPreviewBytes)
 
 		s.getLogger().Debug(
 			"HTTP error response body",
@@ -698,9 +653,5 @@ func (s *SearXNGSearcher) handleNonOKResponse(resp *http.Response) error {
 
 // getLogger returns the searcher's logger, falling back to slog.Default() if nil.
 func (s *SearXNGSearcher) getLogger() *slog.Logger {
-	if s.logger != nil {
-		return s.logger
-	}
-
-	return slog.Default()
+	return cmp.Or(s.logger, slog.Default())
 }

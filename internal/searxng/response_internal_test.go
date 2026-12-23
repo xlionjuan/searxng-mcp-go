@@ -195,6 +195,17 @@ func TestIsHTMLResponse(t *testing.T) {
 		{name: "near-match text/htmlish with json body", contentType: "text/htmlish", body: `{"key": "value"}`, want: false},
 		{name: "malformed content-type with html body", contentType: "not a mime type", body: "<!DOCTYPE html>", want: true},
 		{name: "empty content-type with json body", contentType: "", body: `{"key": "value"}`, want: false},
+		// Control characters whose bits match '<' or '!' after |0x20 must not be misclassified as HTML.
+		{name: "control char 0x1c before html", contentType: "application/json", body: "\x1chtml>", want: false},
+		{name: "control char 0x1c before HTML", contentType: "application/json", body: "\x1cHTML>", want: false},
+		{
+			name:        "control chars 0x1c 0x01 before doctype",
+			contentType: "application/json",
+			body:        "\x1c\x01doctype html>",
+			want:        false,
+		},
+		{name: "control char 0x01 in doctype", contentType: "application/json", body: "<\x01doctype html>", want: false},
+		{name: "whitespace then control char 0x1c before html", contentType: "text/plain", body: "  \x1chtml>", want: false},
 	}
 
 	for _, tt := range tests {
@@ -320,7 +331,7 @@ func TestDecodeSearchResponse(t *testing.T) {
 			Header:     http.Header{"Content-Type": []string{"application/json"}},
 		}
 
-		result, err := decodeSearchResponse(resp, "application/json", []byte(body), slog.Default())
+		result, err := decodeSearchResponse(t.Context(), resp, "application/json", []byte(body), slog.Default())
 		if err != nil {
 			t.Fatalf("decodeSearchResponse() error = %v", err)
 		}
@@ -343,7 +354,7 @@ func TestDecodeSearchResponse(t *testing.T) {
 
 		body := `{"query": "test"}`
 
-		result, err := decodeSearchResponse(&http.Response{}, "text/json", []byte(body), slog.Default())
+		result, err := decodeSearchResponse(t.Context(), &http.Response{}, "text/json", []byte(body), slog.Default())
 		if err != nil {
 			t.Fatalf("decodeSearchResponse() error = %v", err)
 		}
@@ -358,7 +369,9 @@ func TestDecodeSearchResponse(t *testing.T) {
 
 		body := `{"query": "test"}`
 
-		result, err := decodeSearchResponse(&http.Response{}, "application/json; charset=utf-8", []byte(body), slog.Default())
+		result, err := decodeSearchResponse(
+			t.Context(), &http.Response{}, "application/json; charset=utf-8", []byte(body), slog.Default(),
+		)
 		if err != nil {
 			t.Fatalf("decodeSearchResponse() error = %v", err)
 		}
@@ -373,7 +386,9 @@ func TestDecodeSearchResponse(t *testing.T) {
 
 		body := `{"query": "test"}`
 
-		result, err := decodeSearchResponse(&http.Response{}, "text/json; charset=utf-8", []byte(body), slog.Default())
+		result, err := decodeSearchResponse(
+			t.Context(), &http.Response{}, "text/json; charset=utf-8", []byte(body), slog.Default(),
+		)
 		if err != nil {
 			t.Fatalf("decodeSearchResponse() error = %v", err)
 		}
@@ -388,7 +403,7 @@ func TestDecodeSearchResponse(t *testing.T) {
 
 		body := `{"query": "test"}`
 
-		result, err := decodeSearchResponse(&http.Response{}, "APPLICATION/JSON", []byte(body), slog.Default())
+		result, err := decodeSearchResponse(t.Context(), &http.Response{}, "APPLICATION/JSON", []byte(body), slog.Default())
 		if err != nil {
 			t.Fatalf("decodeSearchResponse() error = %v", err)
 		}
@@ -403,7 +418,7 @@ func TestDecodeSearchResponse(t *testing.T) {
 
 		body := `{"query": "test"}`
 
-		result, err := decodeSearchResponse(&http.Response{}, "Application/Json", []byte(body), slog.Default())
+		result, err := decodeSearchResponse(t.Context(), &http.Response{}, "Application/Json", []byte(body), slog.Default())
 		if err != nil {
 			t.Fatalf("decodeSearchResponse() error = %v", err)
 		}
@@ -418,7 +433,7 @@ func TestDecodeSearchResponse(t *testing.T) {
 
 		body := `{"query": "test"}`
 
-		result, err := decodeSearchResponse(&http.Response{}, "TEXT/JSON", []byte(body), slog.Default())
+		result, err := decodeSearchResponse(t.Context(), &http.Response{}, "TEXT/JSON", []byte(body), slog.Default())
 		if err != nil {
 			t.Fatalf("decodeSearchResponse() error = %v", err)
 		}
@@ -433,7 +448,7 @@ func TestDecodeSearchResponse(t *testing.T) {
 
 		resp := &http.Response{StatusCode: http.StatusOK}
 
-		_, err := decodeSearchResponse(resp, "application/jsonish", []byte(`{"query": "test"}`), slog.Default())
+		_, err := decodeSearchResponse(t.Context(), resp, "application/jsonish", []byte(`{"query": "test"}`), slog.Default())
 		if err == nil {
 			t.Fatal("decodeSearchResponse() error = nil, want error for application/jsonish")
 		}
@@ -448,7 +463,7 @@ func TestDecodeSearchResponse(t *testing.T) {
 
 		resp := &http.Response{StatusCode: http.StatusOK}
 
-		_, err := decodeSearchResponse(resp, "text/jsonish", []byte(`{"query": "test"}`), slog.Default())
+		_, err := decodeSearchResponse(t.Context(), resp, "text/jsonish", []byte(`{"query": "test"}`), slog.Default())
 		if err == nil {
 			t.Fatal("decodeSearchResponse() error = nil, want error for text/jsonish")
 		}
@@ -463,7 +478,7 @@ func TestDecodeSearchResponse(t *testing.T) {
 
 		resp := &http.Response{StatusCode: http.StatusOK}
 
-		_, err := decodeSearchResponse(resp, "not a mime type", []byte(`{"query": "test"}`), slog.Default())
+		_, err := decodeSearchResponse(t.Context(), resp, "not a mime type", []byte(`{"query": "test"}`), slog.Default())
 		if err == nil {
 			t.Fatal("decodeSearchResponse() error = nil, want error for malformed content-type")
 		}
@@ -478,7 +493,7 @@ func TestDecodeSearchResponse(t *testing.T) {
 
 		resp := &http.Response{StatusCode: http.StatusOK}
 
-		_, err := decodeSearchResponse(resp, "", []byte(`{"query": "test"}`), slog.Default())
+		_, err := decodeSearchResponse(t.Context(), resp, "", []byte(`{"query": "test"}`), slog.Default())
 		if err == nil {
 			t.Fatal("decodeSearchResponse() error = nil, want error for empty content-type")
 		}
@@ -493,7 +508,7 @@ func TestDecodeSearchResponse(t *testing.T) {
 
 		resp := &http.Response{StatusCode: http.StatusOK}
 
-		_, err := decodeSearchResponse(resp, "text/plain", []byte("not json"), slog.Default())
+		_, err := decodeSearchResponse(t.Context(), resp, "text/plain", []byte("not json"), slog.Default())
 		if err == nil {
 			t.Fatal("decodeSearchResponse() error = nil, want error")
 		}
@@ -507,6 +522,7 @@ func TestDecodeSearchResponse(t *testing.T) {
 		t.Parallel()
 
 		_, err := decodeSearchResponse(
+			t.Context(),
 			&http.Response{StatusCode: http.StatusOK},
 			"application/json", []byte("{invalid}"), slog.Default(),
 		)
@@ -1036,7 +1052,7 @@ func TestHTMLResponseErrorLoggerRouting(t *testing.T) {
 		Body:       io.NopCloser(strings.NewReader("<html><body>JSON not enabled</body></html>")),
 	}
 
-	_, err := s.parseSearchResponse(resp, &SearchArgs{})
+	_, err := s.parseSearchResponse(t.Context(), resp, &SearchArgs{})
 	if err == nil {
 		t.Fatal("expected HTMLResponseError for HTML response")
 	}
@@ -1094,7 +1110,7 @@ func TestDecodeSearchResponseLoggerRouting(t *testing.T) {
 		logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 		resp := &http.Response{StatusCode: http.StatusOK}
 
-		_, err := decodeSearchResponse(resp, "text/plain", []byte("not json"), logger)
+		_, err := decodeSearchResponse(t.Context(), resp, "text/plain", []byte("not json"), logger)
 		if err == nil {
 			t.Fatal("expected error for text/plain content type")
 		}
@@ -1112,7 +1128,7 @@ func TestDecodeSearchResponseLoggerRouting(t *testing.T) {
 		logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 		resp := &http.Response{StatusCode: http.StatusOK}
 
-		_, err := decodeSearchResponse(resp, "application/json", []byte("{invalid}"), logger)
+		_, err := decodeSearchResponse(t.Context(), resp, "application/json", []byte("{invalid}"), logger)
 		if err == nil {
 			t.Fatal("expected error for invalid JSON")
 		}
@@ -1199,7 +1215,7 @@ func FuzzDecodeSearchResponse(f *testing.F) {
 		logger := slog.New(slog.DiscardHandler)
 		searcher := &SearXNGSearcher{logger: logger}
 
-		result, err := searcher.parseSearchResponse(resp, &SearchArgs{})
+		result, err := searcher.parseSearchResponse(t.Context(), resp, &SearchArgs{})
 		if err != nil {
 			return
 		}

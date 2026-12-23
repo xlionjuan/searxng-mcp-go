@@ -210,9 +210,9 @@ func TestBuildErrorPreview(t *testing.T) {
 
 // isValidationError checks if an error is a ValidationError.
 func isValidationError(err error) bool {
-	var ve *ValidationError
+	_, ok := errors.AsType[*ValidationError](err)
 
-	return errors.As(err, &ve)
+	return ok
 }
 
 // --- Private isValidationError tests ---
@@ -286,8 +286,8 @@ func TestHTTPStatusError(t *testing.T) {
 					tt.statusCode, err.Error(), tt.wantMessage)
 			}
 
-			var searxErr *SearXNGError
-			if !errors.As(err, &searxErr) {
+			searxErr, ok := errors.AsType[*SearXNGError](err)
+			if !ok {
 				t.Fatalf("HTTPStatusError(%d) type = %T, want *SearXNGError", tt.statusCode, err)
 			}
 
@@ -312,8 +312,8 @@ func TestHTTPStatusError(t *testing.T) {
 			t.Fatal("HTTPStatusError() = nil, want error")
 		}
 
-		var searxErr *SearXNGError
-		if !errors.As(err, &searxErr) {
+		searxErr, ok := errors.AsType[*SearXNGError](err)
+		if !ok {
 			t.Fatalf("type = %T, want *SearXNGError", err)
 		}
 
@@ -328,8 +328,8 @@ func TestHTTPStatusError(t *testing.T) {
 		longBody := []byte(strings.Repeat("x", MaxErrorDisplayBytes+50))
 		err := HTTPStatusError(http.StatusInternalServerError, "text/plain", longBody)
 
-		var searxErr *SearXNGError
-		if !errors.As(err, &searxErr) {
+		searxErr, ok := errors.AsType[*SearXNGError](err)
+		if !ok {
 			t.Fatalf("type = %T, want *SearXNGError", err)
 		}
 
@@ -350,8 +350,8 @@ func TestHTTPStatusError(t *testing.T) {
 			t.Fatal("HTTPStatusError() = nil, want error")
 		}
 
-		var searxErr *SearXNGError
-		if !errors.As(err, &searxErr) {
+		searxErr, ok := errors.AsType[*SearXNGError](err)
+		if !ok {
 			t.Fatalf("type = %T, want *SearXNGError", err)
 		}
 
@@ -404,6 +404,25 @@ func TestSearXNGErrorEdgeCases(t *testing.T) {
 
 		if !strings.Contains(msg, "content-type: text/html") {
 			t.Fatalf("Error() = %q, want to contain content-type: text/html", msg)
+		}
+	})
+
+	t.Run("multi-byte string body truncates on valid UTF-8 boundary", func(t *testing.T) {
+		t.Parallel()
+
+		body := strings.Repeat("你好", MaxErrorDisplayBytes)
+		err := NewSearXNGError(500, "text/plain", body, errPlainTestError)
+
+		if len(err.ResponseBody) > MaxErrorDisplayBytes {
+			t.Fatalf("ResponseBody length = %d, want <= %d", len(err.ResponseBody), MaxErrorDisplayBytes)
+		}
+
+		if !utf8.ValidString(err.ResponseBody) {
+			t.Fatalf("ResponseBody is not valid UTF-8: %q", err.ResponseBody)
+		}
+
+		if err.ResponseBody == "" {
+			t.Fatal("ResponseBody is empty, want truncated prefix")
 		}
 	})
 }
@@ -466,7 +485,7 @@ func TestParseSearchEdgeCases(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader("<html><body>not json</body></html>")),
 		}
 
-		_, err := s.parseSearchResponse(resp, &SearchArgs{})
+		_, err := s.parseSearchResponse(t.Context(), resp, &SearchArgs{})
 		if err == nil {
 			t.Fatal("parseSearchResponse() error = nil, want HTMLResponseError")
 		}
@@ -486,7 +505,7 @@ func TestParseSearchEdgeCases(t *testing.T) {
 			Body:       io.NopCloser(&errorReader{}),
 		}
 
-		_, err := s.parseSearchResponse(resp, &SearchArgs{})
+		_, err := s.parseSearchResponse(t.Context(), resp, &SearchArgs{})
 		if err == nil {
 			t.Fatal("parseSearchResponse() error = nil, want error from body read failure")
 		}

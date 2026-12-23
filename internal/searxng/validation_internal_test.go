@@ -22,8 +22,8 @@ func requireValidationError(t *testing.T, err error, field string) {
 		t.Fatalf("expected validation error for %s, got nil", field)
 	}
 
-	var ve *ValidationError
-	if !errors.As(err, &ve) {
+	ve, ok := errors.AsType[*ValidationError](err)
+	if !ok {
 		t.Fatalf("expected ValidationError, got %T: %v", err, err)
 	}
 

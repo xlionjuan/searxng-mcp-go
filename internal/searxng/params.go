@@ -3,6 +3,7 @@ package searxng
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -63,8 +64,6 @@ type ParamDef struct {
 	Required bool
 }
 
-var paramDefaultLanguage = ""
-
 // errUnexpectedGoType is a sentinel error for FlagDefault when a ParamDef
 // declares an unsupported GoType.
 var errUnexpectedGoType = errors.New("unexpected GoType")
@@ -86,10 +85,10 @@ const (
 // registration, help text, and MCP schema generation automatically.
 //
 // The Minimum, Maximum, MaxLength, and DefaultInt fields reference the same
-// package-level variables used by the runtime validators in validation.go,
+// package-level constants used by the runtime validators in validation.go,
 // making schema/validator consistency structurally guaranteed. The Default
 // string and Enum fields are still verified by drift tests in
-// params_validation_drift_test.go.
+// params_validation_drift_internal_test.go.
 var SearchParams = []ParamDef{
 	{
 		Name: "query", GoType: goTypeString, Default: "", Required: true,
@@ -97,7 +96,7 @@ var SearchParams = []ParamDef{
 		CLIHelp:     "Search query string (alternative to positional argument)",
 		CLIType:     goTypeString,
 		MCPType:     goTypeString,
-		MaxLength:   &MaxQueryLength,
+		MaxLength:   new(MaxQueryLength),
 	},
 	{
 		Name: "language", GoType: goTypeString, Default: "",
@@ -117,8 +116,8 @@ var SearchParams = []ParamDef{
 		),
 		CLIType:    "LANG",
 		MCPType:    goTypeString,
-		MaxLength:  &MaxLanguageLength,
-		DefaultStr: &paramDefaultLanguage,
+		MaxLength:  new(MaxLanguageLength),
+		DefaultStr: new(""),
 	},
 	{
 		Name: "safesearch", GoType: goTypeInt, Default: strconv.Itoa(MinSafeSearch),
@@ -126,9 +125,9 @@ var SearchParams = []ParamDef{
 		CLIHelp:     fmt.Sprintf("SafeSearch level: 0=Off, 1=Moderate, 2=Strict [default: %d]", MinSafeSearch),
 		CLIType:     "0-2",
 		MCPType:     mcpTypeInteger,
-		DefaultInt:  &MinSafeSearch,
-		Minimum:     &MinSafeSearch,
-		Maximum:     &MaxSafeSearch,
+		DefaultInt:  new(MinSafeSearch),
+		Minimum:     new(MinSafeSearch),
+		Maximum:     new(MaxSafeSearch),
 	},
 	{
 		Name: "time_range", GoType: goTypeString, Default: "",
@@ -181,8 +180,8 @@ var SearchParams = []ParamDef{
 		CLIType:     "N",
 		MCPType:     mcpTypeInteger,
 		Nullable:    true,
-		DefaultInt:  &MinPageno,
-		Minimum:     &MinPageno,
+		DefaultInt:  new(MinPageno),
+		Minimum:     new(MinPageno),
 	},
 	{
 		Name: "limit", GoType: goTypeInt, Default: strconv.Itoa(DefaultResultLimit),
@@ -193,9 +192,9 @@ var SearchParams = []ParamDef{
 		),
 		CLIType:    "N",
 		MCPType:    mcpTypeInteger,
-		DefaultInt: &DefaultResultLimit,
-		Minimum:    &MinResultLimit,
-		Maximum:    &MaxResultLimit,
+		DefaultInt: new(DefaultResultLimit),
+		Minimum:    new(MinResultLimit),
+		Maximum:    new(MaxResultLimit),
 	},
 }
 
@@ -210,9 +209,7 @@ func (p ParamDef) JSONSchema() map[string]any {
 	}
 
 	if p.Enum != nil {
-		enum := make([]string, len(p.Enum))
-		copy(enum, p.Enum)
-		prop["enum"] = enum
+		prop["enum"] = slices.Clone(p.Enum)
 	}
 
 	if p.Minimum != nil {
@@ -228,9 +225,7 @@ func (p ParamDef) JSONSchema() map[string]any {
 	}
 
 	if len(p.Examples) > 0 {
-		examples := make([]string, len(p.Examples))
-		copy(examples, p.Examples)
-		prop["examples"] = examples
+		prop["examples"] = slices.Clone(p.Examples)
 	}
 
 	if p.DefaultStr != nil {

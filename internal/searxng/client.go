@@ -5,14 +5,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"sync"
 	"time"
 )
-
-// getDefaultHTTPClient returns the shared default HTTP client.
-var getDefaultHTTPClient = sync.OnceValue(func() *http.Client {
-	return newHTTPClient(DefaultTimeout)
-})
 
 const (
 	transportDialTimeout           = 10 * time.Second
@@ -27,42 +21,30 @@ const (
 func newHTTPClient(timeout time.Duration) *http.Client {
 	// Clone DefaultTransport to inherit ForceAttemptHTTP2, ProxyFromEnvironment,
 	// and other standard settings, then override project-specific fields.
-	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
+	var transport *http.Transport
+	if defaultTransport, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = defaultTransport.Clone()
+	} else {
 		// Fallback: construct from scratch if DefaultTransport was replaced
 		// with a non-*http.Transport implementation.
-		return &http.Client{
-			Timeout: timeout,
-			Transport: &http.Transport{
-				Proxy: http.ProxyFromEnvironment,
-				DialContext: (&net.Dialer{
-					Timeout:   transportDialTimeout,
-					KeepAlive: transportKeepAlive,
-				}).DialContext,
-				TLSHandshakeTimeout:   transportTLSHandshakeTimeout,
-				ResponseHeaderTimeout: transportResponseHeaderTimeout,
-				IdleConnTimeout:       transportIdleConnTimeout,
-				MaxIdleConns:          transportMaxIdleConns,
-				MaxIdleConnsPerHost:   transportMaxIdleConnsPerHost,
-			},
-			CheckRedirect: enforceSearchRedirectPolicy,
+		transport = &http.Transport{
+			Proxy: http.ProxyFromEnvironment,
 		}
 	}
 
-	clone := defaultTransport.Clone()
-	clone.DialContext = (&net.Dialer{
+	transport.DialContext = (&net.Dialer{
 		Timeout:   transportDialTimeout,
 		KeepAlive: transportKeepAlive,
 	}).DialContext
-	clone.TLSHandshakeTimeout = transportTLSHandshakeTimeout
-	clone.ResponseHeaderTimeout = transportResponseHeaderTimeout
-	clone.IdleConnTimeout = transportIdleConnTimeout
-	clone.MaxIdleConns = transportMaxIdleConns
-	clone.MaxIdleConnsPerHost = transportMaxIdleConnsPerHost
+	transport.TLSHandshakeTimeout = transportTLSHandshakeTimeout
+	transport.ResponseHeaderTimeout = transportResponseHeaderTimeout
+	transport.IdleConnTimeout = transportIdleConnTimeout
+	transport.MaxIdleConns = transportMaxIdleConns
+	transport.MaxIdleConnsPerHost = transportMaxIdleConnsPerHost
 
 	return &http.Client{
 		Timeout:       timeout,
-		Transport:     clone,
+		Transport:     transport,
 		CheckRedirect: enforceSearchRedirectPolicy,
 	}
 }

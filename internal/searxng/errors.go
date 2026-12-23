@@ -74,6 +74,10 @@ func buildErrorPreview(body []byte) string {
 // truncateBytesToValidUTF8 returns data truncated to at most maxBytes bytes,
 // walking back to a valid UTF-8 rune boundary to avoid splitting multi-byte sequences.
 func truncateBytesToValidUTF8(data []byte, maxBytes int) []byte {
+	if maxBytes <= 0 {
+		return data[:0]
+	}
+
 	if len(data) <= maxBytes {
 		return data
 	}
@@ -81,9 +85,11 @@ func truncateBytesToValidUTF8(data []byte, maxBytes int) []byte {
 	data = data[:maxBytes]
 
 	// Walk back to a valid UTF-8 rune boundary.
+	// Only strip truly invalid trailing bytes (size == 1), not valid runes like
+	// U+FFFD which also decode as RuneError but with size == 3.
 	for len(data) > 0 {
-		r, size := utf8.DecodeLastRune(data)
-		if r == utf8.RuneError && size == 1 {
+		rn, size := utf8.DecodeLastRune(data)
+		if rn == utf8.RuneError && size == 1 {
 			data = data[:len(data)-1]
 
 			continue
@@ -93,6 +99,35 @@ func truncateBytesToValidUTF8(data []byte, maxBytes int) []byte {
 	}
 
 	return data
+}
+
+// truncateStringToValidUTF8 returns text truncated to at most maxBytes bytes
+// without allocating, walking back to a valid UTF-8 rune boundary to avoid
+// splitting multi-byte sequences.
+func truncateStringToValidUTF8(text string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+
+	if len(text) <= maxBytes {
+		return text
+	}
+
+	text = text[:maxBytes]
+
+	// Walk back to a valid UTF-8 rune boundary.
+	for len(text) > 0 {
+		rn, size := utf8.DecodeLastRuneInString(text)
+		if rn == utf8.RuneError && size == 1 {
+			text = text[:len(text)-1]
+
+			continue
+		}
+
+		break
+	}
+
+	return text
 }
 
 // SearXNGError represents an error that occurred during communication with
@@ -114,7 +149,7 @@ func NewSearXNGError(statusCode int, contentType, body string, err error) *SearX
 	return &SearXNGError{
 		StatusCode:      statusCode,
 		RespContentType: contentType,
-		ResponseBody:    truncateBody([]byte(body), MaxErrorDisplayBytes),
+		ResponseBody:    truncateStringToValidUTF8(body, MaxErrorDisplayBytes),
 		UnderlyingErr:   err,
 	}
 }
@@ -142,8 +177,6 @@ func (e *SearXNGError) Unwrap() error {
 
 // HTTPStatusError creates a SearXNGError from an HTTP status code.
 func HTTPStatusError(statusCode int, contentType string, body []byte) error {
-	bodyStr := buildErrorPreview(body)
-
 	var err error
 
 	switch statusCode {
@@ -171,7 +204,12 @@ func HTTPStatusError(statusCode int, contentType string, body []byte) error {
 		err = errUnexpectedStatus
 	}
 
-	return NewSearXNGError(statusCode, contentType, bodyStr, err)
+	return &SearXNGError{
+		StatusCode:      statusCode,
+		RespContentType: contentType,
+		ResponseBody:    buildErrorPreview(body),
+		UnderlyingErr:   err,
+	}
 }
 
 // HTMLResponseError is a specialized error returned when SearXNG returns HTML instead of JSON.

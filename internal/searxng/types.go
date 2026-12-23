@@ -1,6 +1,7 @@
 package searxng
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"html"
@@ -169,22 +170,9 @@ func (c *Config) Validate() error {
 // Normalize is called.
 func (c *Config) Normalize() *Config {
 	cfg := *c // Copy
-
-	if cfg.Timeout == 0 {
-		cfg.Timeout = DefaultTimeout
-	}
-
-	if cfg.RetryDelay == 0 {
-		cfg.RetryDelay = DefaultRetryDelay
-	}
-
-	if cfg.MaxRetryDelay == 0 {
-		cfg.MaxRetryDelay = DefaultMaxRetryDelay
-	}
-
-	if cfg.MaxRetryDelay < cfg.RetryDelay {
-		cfg.MaxRetryDelay = cfg.RetryDelay
-	}
+	cfg.Timeout = cmp.Or(cfg.Timeout, DefaultTimeout)
+	cfg.RetryDelay = cmp.Or(cfg.RetryDelay, DefaultRetryDelay)
+	cfg.MaxRetryDelay = max(cmp.Or(cfg.MaxRetryDelay, DefaultMaxRetryDelay), cfg.RetryDelay)
 
 	return &cfg
 }
@@ -206,11 +194,9 @@ type SearchArgs struct {
 // callers should use this constructor so the defaulting policy lives in one
 // place instead of being duplicated across layers.
 func NewSearchArgs(query string) *SearchArgs {
-	limit := DefaultResultLimit
-
 	return &SearchArgs{
 		Query: query,
-		Limit: &limit,
+		Limit: new(DefaultResultLimit),
 	}
 }
 
@@ -219,15 +205,14 @@ func NewSearchArgs(query string) *SearchArgs {
 // MCP deserialization) should call this before ValidateSearchArgs.
 func (args *SearchArgs) ApplyDefaults() {
 	if args.Limit == nil {
-		limit := DefaultResultLimit
-		args.Limit = &limit
+		args.Limit = new(DefaultResultLimit)
 	}
 }
 
 // UnescapeIfNeeded calls html.UnescapeString only when the string contains
-// HTML entities, avoiding unnecessary allocations.
+// an ampersand (which starts every HTML entity), avoiding unnecessary allocations.
 func UnescapeIfNeeded(s string) string {
-	if !strings.ContainsAny(s, "&<>\"") {
+	if strings.IndexByte(s, '&') < 0 {
 		return s
 	}
 
@@ -311,8 +296,7 @@ func (r SearchResponse) MarshalJSON() ([]byte, error) {
 
 	if r.Debug {
 		if r.UnresponsiveEngines == nil {
-			empty := [][]string{}
-			base.UnresponsiveEngines = &empty
+			base.UnresponsiveEngines = new([][]string{})
 		} else {
 			base.UnresponsiveEngines = &r.UnresponsiveEngines
 		}

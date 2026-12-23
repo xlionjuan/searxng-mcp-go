@@ -31,8 +31,8 @@ func TestHandleNonOKResponse(t *testing.T) {
 			t.Fatal("handleNonOKResponse() error = nil, want error")
 		}
 
-		var searxErr *SearXNGError
-		if !errors.As(err, &searxErr) {
+		searxErr, ok := errors.AsType[*SearXNGError](err)
+		if !ok {
 			t.Fatalf("error type = %T, want *SearXNGError", err)
 		}
 
@@ -56,8 +56,8 @@ func TestHandleNonOKResponse(t *testing.T) {
 			t.Fatal("handleNonOKResponse() error = nil, want error")
 		}
 
-		var searxErr *SearXNGError
-		if !errors.As(err, &searxErr) {
+		searxErr, ok := errors.AsType[*SearXNGError](err)
+		if !ok {
 			t.Fatalf("error type = %T, want *SearXNGError", err)
 		}
 
@@ -81,8 +81,8 @@ func TestHandleNonOKResponse(t *testing.T) {
 			t.Fatal("handleNonOKResponse() error = nil, want error")
 		}
 
-		var searxErr *SearXNGError
-		if !errors.As(err, &searxErr) {
+		searxErr, ok := errors.AsType[*SearXNGError](err)
+		if !ok {
 			t.Fatalf("error type = %T, want *SearXNGError", err)
 		}
 
@@ -111,8 +111,8 @@ func TestHandleNonOKResponse(t *testing.T) {
 			t.Fatalf("error = %q, want error body exceeded maximum size limit", err.Error())
 		}
 
-		var searxErr *SearXNGError
-		if !errors.As(err, &searxErr) {
+		searxErr, ok := errors.AsType[*SearXNGError](err)
+		if !ok {
 			t.Fatalf("error type = %T, want *SearXNGError", err)
 		}
 

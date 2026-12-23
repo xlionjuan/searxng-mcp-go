@@ -3,29 +3,13 @@ package searxng
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
 
 // MaxQueryLength is the maximum allowed length (in runes) for search queries.
-var MaxQueryLength = 500
-
-// validTimeRanges is the package-private set-lookup form of the shared
-// validTimeRangesList (bounds.go). The empty string is intentionally
-// excluded: validateTimeRange short-circuits on "" (no restriction) before
-// consulting this map. Keep validTimeRangesList and the time_range ParamDef Enum
-// in params.go in sync; the drift test in
-// params_validation_drift_test.go enforces this.
-var validTimeRanges = func() map[string]bool {
-	ranges := ValidTimeRanges()
-
-	m := make(map[string]bool, len(ranges))
-	for _, r := range ranges {
-		m[r] = true
-	}
-
-	return m
-}()
+const MaxQueryLength = 500
 
 var validTimeRangesText = strings.Join(ValidTimeRanges(), ", ")
 
@@ -39,8 +23,8 @@ var languagePattern = regexp.MustCompile(`^(?:[ix]-[\p{L}\p{N}_-]{1,35}|[\p{L}]{
 // containsASCIIControlCharacters checks if a string contains ASCII control characters
 // (characters in the range \x00-\x1f and \x7f).
 func containsASCIIControlCharacters(s string) bool {
-	for _, r := range s {
-		if r < 32 || r == 127 {
+	for i := range len(s) {
+		if s[i] < 32 || s[i] == 127 {
 			return true
 		}
 	}
@@ -80,7 +64,7 @@ func validateCSVIdentifiers(value, field, noun string) error {
 			)
 		}
 
-		if strings.ContainsAny(trimmed, `/\\`) {
+		if strings.ContainsAny(trimmed, `/\`) {
 			return NewValidationError(field, fmt.Sprintf("slash not allowed in %s name: %q", noun, trimmed))
 		}
 	}
@@ -104,13 +88,11 @@ func ValidateSearchArgs(args *SearchArgs) (*SearchArgs, error) {
 	// Deep-copy non-nil pointer fields to prevent aliasing the caller's
 	// pointers after the function returns.
 	if args.Pageno != nil {
-		pageno := *args.Pageno
-		result.Pageno = &pageno
+		result.Pageno = new(*args.Pageno)
 	}
 
 	if args.Limit != nil {
-		limit := *args.Limit
-		result.Limit = &limit
+		result.Limit = new(*args.Limit)
 	}
 
 	err := validateQuery(result.Query)
@@ -212,7 +194,7 @@ func validatePagination(pageno, limit *int) error {
 }
 
 func validateTimeRange(timeRange string) error {
-	if timeRange != "" && !validTimeRanges[timeRange] {
+	if timeRange != "" && !slices.Contains(validTimeRangesList, timeRange) {
 		return NewValidationError("time_range", "must be one of "+validTimeRangesText)
 	}
 

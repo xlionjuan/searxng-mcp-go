@@ -72,7 +72,23 @@ func (s *exponentialBackoffStrategy) ShouldRetry(
 	return false, 0
 }
 
-//nolint:gocyclo // classifyOutcome: many failure-mode branches; each is direct and well-understood
+func isNonRetryableError(err error) bool {
+	if _, ok := errors.AsType[*SearXNGError](err); ok {
+		return true
+	}
+
+	if _, ok := errors.AsType[*HTMLResponseError](err); ok {
+		return true
+	}
+
+	// Redirect policy failures are deterministic — retrying would submit
+	// the same request to the same blocked redirect on every attempt.
+	return errors.Is(err, errRedirectDifferentHost) ||
+		errors.Is(err, errRedirectSchemeDowngrade) ||
+		errors.Is(err, errRedirectMethodChanged) ||
+		errors.Is(err, errTooManyRedirects)
+}
+
 func classifyOutcome(
 	ctx context.Context,
 	attempt, maxRetries int,
@@ -85,20 +101,7 @@ func classifyOutcome(
 	}
 
 	if err != nil {
-		if _, ok := errors.AsType[*SearXNGError](err); ok {
-			return OutcomeAbort
-		}
-
-		if _, ok := errors.AsType[*HTMLResponseError](err); ok {
-			return OutcomeAbort
-		}
-
-		// Redirect policy failures are deterministic — retrying would submit
-		// the same request to the same blocked redirect on every attempt.
-		if errors.Is(err, errRedirectDifferentHost) ||
-			errors.Is(err, errRedirectSchemeDowngrade) ||
-			errors.Is(err, errRedirectMethodChanged) ||
-			errors.Is(err, errTooManyRedirects) {
+		if isNonRetryableError(err) {
 			return OutcomeAbort
 		}
 
@@ -149,23 +152,17 @@ func retryBackoff(attempt int, base, maxDelay time.Duration) time.Duration {
 		maxDelay = DefaultMaxRetryDelay
 	}
 
-	if maxDelay < base {
-		maxDelay = base
-	}
+	maxDelay = max(maxDelay, base)
 
 	delay := base
 	for range attempt {
-		if delay > maxDelay/2 {
+		if delay > maxDelay/retryBackoffMultiplier {
 			delay = maxDelay
 
 			break
 		}
 
-		delay = min(delay*retryBackoffMultiplier, maxDelay)
-	}
-
-	if delay > maxDelay {
-		delay = maxDelay
+		delay *= retryBackoffMultiplier
 	}
 
 	half := delay / jitterHalfDivisor

@@ -20,21 +20,26 @@ var defaultUserAgent = "Mozilla/5.0 (X11; Linux x86_64)" +
 	" AppleWebKit/537.36 (KHTML, like Gecko)" +
 	" Chrome/" + defaultChromeVersion + ".0.0.0 Safari/537.36"
 
+// defaultSecChUa is the Sec-Ch-Ua header value, composed from
+// defaultChromeVersion to stay in sync with defaultUserAgent (ADR-015).
+var defaultSecChUa = `"Google Chrome";v="` + defaultChromeVersion +
+	`", "Not.A/Brand";v="8", "Chromium";v="` + defaultChromeVersion + `"`
+
+// postRequestHeaderCount is the exact number of headers set on a POST search
+// request (Content-Type plus the 11 browser-emulation headers).
+const postRequestHeaderCount = 12
+
 var errSearchEndpointNotPrecomputed = errors.New("search endpoint not precomputed")
 
-// computeSearchEndpoint parses the baseURL and normalizes its path so the
-// returned URL points at the SearXNG /search endpoint. The result has no
-// query string and is intended to be cloned per request rather than re-parsed.
-// This is called once at searcher construction time.
-func computeSearchEndpoint(baseURL string) (*url.URL, error) {
-	parsed, err := url.Parse(baseURL)
-	if err != nil {
-		return nil, err
-	}
+// computeSearchEndpoint clones parsed and normalizes its path so the returned
+// URL points at the SearXNG /search endpoint with no query string or fragment.
+// This is called once at searcher construction time after validateBaseURL.
+func computeSearchEndpoint(parsed *url.URL) *url.URL {
+	endpoint := parsed.Clone()
+	endpoint.RawQuery = ""
+	endpoint.Fragment = ""
 
-	parsed.RawQuery = ""
-	parsed.Fragment = ""
-	trimmedPath := strings.TrimRight(parsed.Path, "/")
+	trimmedPath := strings.TrimRight(endpoint.Path, "/")
 
 	lastSegment := trimmedPath
 	if _, segment, found := strings.CutLast(trimmedPath, "/"); found {
@@ -43,20 +48,20 @@ func computeSearchEndpoint(baseURL string) (*url.URL, error) {
 
 	if lastSegment != "search" {
 		if trimmedPath == "" {
-			parsed.Path = "/search"
+			endpoint.Path = "/search"
 		} else {
-			parsed.Path = trimmedPath + "/search"
+			endpoint.Path = trimmedPath + "/search"
 		}
 	} else {
-		parsed.Path = trimmedPath
+		endpoint.Path = trimmedPath
 	}
 
-	return parsed, nil
+	return endpoint
 }
 
 // buildSearchRequest constructs an HTTP request for searching SearXNG.
-// It clones the precomputed search endpoint URL and only sets the per-request
-// body; the endpoint path is never re-derived here.
+// It uses the precomputed search endpoint string and only encodes per-request
+// form parameters; the endpoint path is never re-derived here.
 func (s *SearXNGSearcher) buildSearchRequest(ctx context.Context, args *SearchArgs) (*http.Request, string, error) {
 	if s.searchEndpoint == nil {
 		return nil, "", NewSearXNGError(0, "", "", errSearchEndpointNotPrecomputed)
@@ -70,8 +75,7 @@ func (s *SearXNGSearcher) buildSearchRequest(ctx context.Context, args *SearchAr
 		params.Set("language", args.Language)
 	}
 
-	safesearch := args.SafeSearch
-	params.Set("safesearch", strconv.Itoa(safesearch))
+	params.Set("safesearch", strconv.Itoa(args.SafeSearch))
 
 	if args.TimeRange != "" {
 		params.Set("time_range", args.TimeRange)
@@ -89,18 +93,19 @@ func (s *SearXNGSearcher) buildSearchRequest(ctx context.Context, args *SearchAr
 		params.Set("pageno", strconv.Itoa(*args.Pageno))
 	}
 
-	// Clone the immutable endpoint; this is a shallow copy of the *url.URL
-	// struct so per-request mutation of RawQuery (via the opt-in GET fallback)
-	// does not leak back into the precomputed value.
-	searchURL := *s.searchEndpoint
+	endpointStr := s.searchEndpointStr
+	if endpointStr == "" {
+		endpointStr = s.searchEndpoint.String()
+	}
 
 	postBodyStr := params.Encode()
 
-	postReq, err := http.NewRequestWithContext(ctx, http.MethodPost, searchURL.String(), strings.NewReader(postBodyStr))
+	postReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpointStr, strings.NewReader(postBodyStr))
 	if err != nil {
 		return nil, "", NewSearXNGError(0, "", "", fmt.Errorf("%w: %w", errRequestCreateFailed, err))
 	}
 
+	postReq.Header = make(http.Header, postRequestHeaderCount)
 	postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	setBrowserHeaders(postReq)
 
@@ -117,8 +122,7 @@ func setBrowserHeaders(req *http.Request) {
 	req.Header.Set("Sec-Fetch-Dest", "document")
 	req.Header.Set("Sec-Fetch-Site", "none")
 	req.Header.Set("Sec-Fetch-User", "?1")
-	req.Header.Set("Sec-Ch-Ua",
-		`"Google Chrome";v="`+defaultChromeVersion+`", "Not.A/Brand";v="8", "Chromium";v="`+defaultChromeVersion+`"`)
+	req.Header.Set("Sec-Ch-Ua", defaultSecChUa)
 	req.Header.Set("Sec-Ch-Ua-Mobile", "?0")
 	req.Header.Set("Sec-Ch-Ua-Platform", `"Linux"`)
 	req.Header.Set("Priority", "u=0, i")
