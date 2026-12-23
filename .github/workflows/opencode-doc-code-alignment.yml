@@ -103,7 +103,7 @@ jobs:
             - Respect the documented project boundaries:
               - Entry points: main.go, cli.go, mcp.go, format.go
               - Core package: internal/searxng/
-              - Main documentation: README.md, CONTEXT.md, docs/, docs/adr/
+              - Main documentation: README.md, GLOSSARY.md, docs/, docs/adr/
             - Use patch-style edits for existing files if changes are explicitly allowed.
             - Use OpenCode's GitHub integration for PR creation when PRs are explicitly allowed.
             - Use gh CLI for Issue creation; OpenCode's GitHub integration handles PRs and comments, but it does not provide native Issue creation in this workflow.
@@ -115,7 +115,7 @@ jobs:
 
             Review dimensions:
             1. Documentation-to-code alignment
-               - Check whether README.md, CONTEXT.md, docs/*.md, docs/agents/*.md, and docs/adr/*.md accurately describe current CLI behavior, MCP parameters, environment variables, output format, errors, tests, release workflow, and architecture decisions.
+               - Check whether README.md, GLOSSARY.md, docs/*.md, docs/agents/*.md, and docs/adr/*.md accurately describe current CLI behavior, MCP parameters, environment variables, output format, errors, tests, release workflow, and architecture decisions.
                - Identify stale instructions, missing behavior, renamed parameters, undocumented limits, mismatched examples, or claims not supported by code.
 
             2. Code-to-documentation alignment

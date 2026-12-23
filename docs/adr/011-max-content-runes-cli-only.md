@@ -30,7 +30,7 @@ applies to the normalized `SearchResponse` that flows into both the
 CLI formatter and the JSON / MCP path. In practice, the constant was
 only consulted in `format.go`. The typed response surfaced to JSON
 mode (`--json`) and MCP consumers was the full un-truncated
-`SearchResponse`. `CONTEXT.md:72` repeated the same wording without
+`SearchResponse`. `CONTEXT.md:72` (now `GLOSSARY.md`) repeated the same wording without
 flagging the rendering-vs-data-model distinction.
 
 ## Decision
@@ -52,7 +52,7 @@ flagging the rendering-vs-data-model distinction.
      NOT truncated;
    - the truncation itself uses `TruncateRunes`.
 
-   `CONTEXT.md` and `docs/OUTPUT_FORMAT.md` are updated for
+   `CONTEXT.md` (now `GLOSSARY.md`) and `docs/OUTPUT_FORMAT.md` are updated for
    consistency. The `docs/OUTPUT_FORMAT.md` limits table already
    stated "CLI text mode only" and is left as the single place that
    documents the per-mode behavior; the constant's docstring now
@@ -103,7 +103,7 @@ flagging the rendering-vs-data-model distinction.
   `truncateAtRunes`. `answerPrefixMatch` calls `TruncateRunes` for
   the 200-rune prefix and the lowercased 200-rune prefix.
 - `MaxContentRunes` is unchanged in value (4000). Its docstring is
-  rewritten to clarify the CLI-only scope. `CONTEXT.md` is updated
+  rewritten to clarify the CLI-only scope. `CONTEXT.md` (now `GLOSSARY.md`) is updated
   to match.
 - No changes to `formatResults` output, the golden fixture
   (`golden_capture_test.go`), or to the typed `SearchResponse`

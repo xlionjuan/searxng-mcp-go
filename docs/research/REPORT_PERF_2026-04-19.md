@@ -1,6 +1,6 @@
 # Performance Profiling Review
 
-NOTE: This report refers to the pre-refactoring codebase. Since then, core types and HTTP logic have moved to `internal/searxng/`. See CONTEXT.md for the current module structure.
+NOTE: This report refers to the pre-refactoring codebase. Since then, core types and HTTP logic have moved to `internal/searxng/`. See GLOSSARY.md for the current module structure.
 
 Date: 2026-04-19
 Project: `searxng-mcp-go`
