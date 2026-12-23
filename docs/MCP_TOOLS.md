@@ -308,6 +308,7 @@ Before starting, the server applies a bounded structural check to the first line
 - **MaxRetries**: 5 retries after the initial search attempt by default; set `SEARXNG_MAX_RETRIES` or, in CLI mode, `--max-retries`
 - **POST→GET fallback**: Disabled by default. If POST `/search` returns 405 or 501, the server returns an error so operators can fix the SearXNG or reverse-proxy configuration. Set `SEARXNG_ALLOW_GET_FALLBACK=1` to opt in; this sends search parameters in the URL and may expose queries in upstream logs. In CLI mode, `--allow-get-fallback` overrides the environment variable.
 - **First-message transport bound**: JSON first-message wire bytes are capped at a fixed 1 MiB, regardless of message type, payload, or configuration; an optional trailing newline delimiter is excluded from the count; oversized input causes the server to exit instead of hanging
+- **Graceful Shutdown**: On `SIGINT` or `SIGTERM`, the MCP server immediately invokes `SearXNGSearcher.Close()` to cancel in-flight search HTTP requests and retry backoff waits, allowing the process to exit cleanly with status 0 even while stdin remains open
 - **Schema**: `additionalProperties: false` — unrecognized parameters are rejected at the schema level before handler validation runs
 
 ### Retry Behavior

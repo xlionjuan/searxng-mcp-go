@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -106,4 +107,146 @@ func TestMCPExitCode_StdinValidation(t *testing.T) {
 	if !strings.Contains(stderrStr, "stdin does not contain a valid MCP first message") {
 		t.Errorf("stderr should contain stdin validation error, got: %s", stderrStr)
 	}
+}
+
+type mcpSubprocess struct {
+	cmd      *exec.Cmd
+	stdinW   *os.File
+	stdoutR  *os.File
+	stderr   *bytes.Buffer
+	waitDone <-chan error
+}
+
+func startMCPSubprocess(
+	ctx context.Context, t *testing.T, binPath, searxngURL string,
+) *mcpSubprocess {
+	t.Helper()
+
+	stdinR, stdinW, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe() for stdin failed: %v", err)
+	}
+
+	stdoutR, stdoutW, err := os.Pipe()
+	if err != nil {
+		_ = stdinR.Close() //nolint:errcheck // best-effort cleanup on setup failure
+		_ = stdinW.Close() //nolint:errcheck // best-effort cleanup on setup failure
+
+		t.Fatalf("os.Pipe() for stdout failed: %v", err)
+	}
+
+	var stderr bytes.Buffer
+
+	cmd := exec.CommandContext(ctx, binPath)
+	cmd.Stdin = stdinR
+	cmd.Stdout = stdoutW
+	cmd.Stderr = &stderr
+	cmd.Env = []string{
+		"SEARXNG_URL=" + searxngURL,
+		"SEARXNG_TIMEOUT=" + mcpTestHTTPTimeout.String(),
+		"SEARXNG_MAX_RETRIES=0",
+	}
+
+	err = cmd.Start()
+	// Close child-owned pipe ends in the parent regardless of Start outcome so
+	// parent reads observe EOF as soon as the child exits.
+	_ = stdinR.Close()  //nolint:errcheck // parent closing child-owned end
+	_ = stdoutW.Close() //nolint:errcheck // parent closing child-owned end
+
+	if err != nil {
+		_ = stdinW.Close()  //nolint:errcheck // best-effort cleanup on start failure
+		_ = stdoutR.Close() //nolint:errcheck // best-effort cleanup on start failure
+
+		t.Fatalf("start MCP binary: %v", err)
+	}
+
+	waitDone := make(chan error, 1)
+
+	go func() {
+		waitDone <- cmd.Wait()
+	}()
+
+	return &mcpSubprocess{
+		cmd:      cmd,
+		stdinW:   stdinW,
+		stdoutR:  stdoutR,
+		stderr:   &stderr,
+		waitDone: waitDone,
+	}
+}
+
+// TestMCPExitCode_SIGINTCancelsInFlightSearch verifies that sending SIGINT to
+// the MCP server subprocess while a search request is in flight and stdin
+// remains open immediately cancels the upstream HTTP request and exits cleanly
+// with code 0 well before SEARXNG_TIMEOUT.
+func TestMCPExitCode_SIGINTCancelsInFlightSearch(t *testing.T) {
+	t.Parallel()
+
+	binPath, cleanup := buildTestBinary(t)
+	defer cleanup()
+
+	mockServer, reqStarted, reqCanceled := newBlockingSearchServer(t)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	proc := startMCPSubprocess(ctx, t, binPath, mockServer.URL)
+
+	var (
+		processWaited bool
+		callDone      <-chan error
+	)
+
+	t.Cleanup(func() {
+		if !processWaited && proc.cmd.Process != nil {
+			_ = proc.cmd.Process.Kill() //nolint:errcheck // best-effort cleanup
+		}
+
+		_ = proc.stdinW.Close()  //nolint:errcheck // best-effort cleanup
+		_ = proc.stdoutR.Close() //nolint:errcheck // best-effort cleanup
+
+		if callDone != nil {
+			t.Logf("cleanup call result: %v", <-callDone)
+		}
+
+		if !processWaited {
+			t.Logf("cleanup subprocess wait: %v", <-proc.waitDone)
+		}
+	})
+
+	clientSession, callDone := startBlockingSearchCall(
+		ctx, t, proc.stdoutR, proc.stdinW, "sigint inflight test",
+	)
+
+	waitForSignalChan(t, reqStarted, "search HTTP request to enter in-flight state")
+
+	// Send SIGINT while stdinW remains open.
+	signalStart := time.Now()
+
+	err := proc.cmd.Process.Signal(syscall.SIGINT)
+	if err != nil {
+		t.Fatalf("send SIGINT: %v", err)
+	}
+
+	waitForSignalChan(t, reqCanceled, "upstream HTTP request cancellation after SIGINT")
+
+	waitErr := waitForErrChan(t, proc.waitDone, "MCP process exit after SIGINT with stdin open")
+	processWaited = true
+
+	if waitErr != nil {
+		t.Fatalf("process exited with error after SIGINT: %v, want exit code 0\nstderr:\n%s",
+			waitErr, proc.stderr.String())
+	}
+
+	if elapsed := time.Since(signalStart); elapsed >= mcpTestHTTPTimeout/2 {
+		t.Fatalf("SIGINT shutdown took %v, expected prompt exit well below HTTP timeout %v",
+			elapsed, mcpTestHTTPTimeout)
+	}
+
+	_ = clientSession.Close() //nolint:errcheck // session already closed after child exit
+
+	callErr := waitForErrChan(t, callDone, "client CallTool goroutine to exit")
+	callDone = nil
+
+	t.Logf("client CallTool exited after SIGINT: %v", callErr)
 }

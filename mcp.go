@@ -278,6 +278,22 @@ func (m mcpFirstMessage) hasStatelessProtocolMeta() bool {
 	return ok
 }
 
+// closableSearcher is the lifecycle interface runMCPServerWithContext needs to
+// serve search requests and immediately cancel in-flight searches on shutdown.
+type closableSearcher interface {
+	searcher
+	io.Closer
+}
+
+var _ closableSearcher = (*searxng.SearXNGSearcher)(nil)
+
+func closeSearcher(closer io.Closer) {
+	err := closer.Close()
+	if err != nil {
+		slog.Warn("failed to close searcher", "error", err)
+	}
+}
+
 // runMCPMode starts the MCP stdio server, registers the search tool, and
 // blocks until a signal (SIGINT/SIGTERM) is received or the server exits.
 // It returns an error on failure so that main can handle exit codes and
@@ -293,8 +309,29 @@ func runMCPMode(debug bool, flags *CLIFlags, stdin io.Reader) error {
 		return fmt.Errorf("failed to create searcher: %w", err)
 	}
 
-	defer func() { _ = searcher.Close() }() //nolint:errcheck // cleanup in defer; error is non-actionable
+	defer closeSearcher(searcher)
 
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	transport := &mcp.IOTransport{
+		Reader:        io.NopCloser(stdin),
+		Writer:        os.Stdout,
+		MaxLineLength: 0, // Use the SDK's default frame limit.
+	}
+
+	return runMCPServerWithContext(ctx, searcher, transport)
+}
+
+// runMCPServerWithContext builds and runs the MCP server over transport until
+// ctx is canceled or the session closes. When ctx is canceled, it immediately
+// closes searchProvider so in-flight HTTP requests and retry backoffs abort
+// rather than blocking server.Run until upstream timeout.
+func runMCPServerWithContext(
+	ctx context.Context,
+	searchProvider closableSearcher,
+	transport mcp.Transport,
+) error {
 	schema, err := buildSearchSchema()
 	if err != nil {
 		return fmt.Errorf("failed to build search schema: %w", err)
@@ -305,21 +342,27 @@ func runMCPMode(debug bool, flags *CLIFlags, stdin io.Reader) error {
 		Version: version,
 	}, nil)
 
-	mcp.AddTool(server, newSearchTool(schema), NewSearchToolHandler(searcher))
+	mcp.AddTool(server, newSearchTool(schema), NewSearchToolHandler(searchProvider))
 
 	slog.Info("starting SearXNG MCP server")
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
+	closeDone := make(chan struct{})
 
-	err = server.Run(ctx, &mcp.IOTransport{
-		Reader:        io.NopCloser(stdin),
-		Writer:        os.Stdout,
-		MaxLineLength: 0, // Use the SDK's default frame limit.
+	stopClose := context.AfterFunc(ctx, func() {
+		defer close(closeDone)
+
+		closeSearcher(searchProvider)
 	})
+	defer func() {
+		if !stopClose() {
+			<-closeDone
+		}
+	}()
+
+	err = server.Run(ctx, transport)
 	if err != nil {
-		// SIGINT/SIGTERM cancels the context; a normal shutdown should
-		// not be reported as a server failure.
+		// Context cancellation (e.g. SIGINT/SIGTERM) is a normal shutdown and
+		// should not be reported as a server failure.
 		if errors.Is(err, context.Canceled) {
 			return nil
 		}
