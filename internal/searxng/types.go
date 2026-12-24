@@ -276,46 +276,35 @@ func (r *SearchResponse) IsEmpty() bool {
 		len(r.Suggestions) == 0
 }
 
-// searchResponseJSON is an intermediate type used by MarshalJSON to avoid
-// anonymous struct definitions.
-type searchResponseJSON struct {
-	Query               string         `json:"query"`
-	Warning             string         `json:"warning"`
-	Answers             []Answer       `json:"answers,omitempty"`
-	NumberOfResults     int            `json:"number_of_results"`
-	Infoboxes           []Infobox      `json:"infoboxes,omitempty"`
-	Results             []SearchResult `json:"results"`
-	Suggestions         []string       `json:"suggestions"`
-	UnresponsiveEngines *[][]string    `json:"unresponsive_engines,omitempty"`
-}
-
 // MarshalJSON uses a value receiver (not pointer) to avoid concurrent
 // modification of the SearchResponse during serialization.
 func (r SearchResponse) MarshalJSON() ([]byte, error) {
-	base := searchResponseJSON{
-		Query:           r.Query,
-		Warning:         r.Warning,
-		Answers:         r.Answers,
-		NumberOfResults: r.NumberOfResults,
-		Infoboxes:       r.Infoboxes,
-		Results:         r.Results,
-		Suggestions:     r.Suggestions,
-	}
 	if r.Results == nil {
-		base.Results = []SearchResult{}
+		r.Results = []SearchResult{}
 	}
 
 	if r.Suggestions == nil {
-		base.Suggestions = []string{}
+		r.Suggestions = []string{}
 	}
+
+	var unresponsiveEngines *[][]string
 
 	if r.Debug {
 		if r.UnresponsiveEngines == nil {
-			base.UnresponsiveEngines = new([][]string{})
+			unresponsiveEngines = new([][]string{})
 		} else {
-			base.UnresponsiveEngines = &r.UnresponsiveEngines
+			unresponsiveEngines = &r.UnresponsiveEngines
 		}
 	}
 
-	return json.Marshal(base)
+	type searchResponseAlias SearchResponse
+
+	return json.Marshal(struct {
+		searchResponseAlias
+
+		UnresponsiveEngines *[][]string `json:"unresponsive_engines,omitempty"`
+	}{
+		searchResponseAlias: searchResponseAlias(r),
+		UnresponsiveEngines: unresponsiveEngines,
+	})
 }
