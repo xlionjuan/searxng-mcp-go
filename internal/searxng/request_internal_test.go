@@ -2,6 +2,8 @@ package searxng
 
 import (
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -446,5 +448,153 @@ func TestBuildSearchRequest_DoesNotMutatePrecomputedURL(t *testing.T) {
 
 	if got := searcher.searchEndpoint.String(); got != originalURL {
 		t.Fatalf("searchEndpoint mutated: was %q, now %q", originalURL, got)
+	}
+}
+
+func referenceEncodeSearchParams(args *SearchArgs) string {
+	params := url.Values{}
+	params.Set("q", args.Query)
+	params.Set("format", "json")
+
+	if args.Language != "" {
+		params.Set("language", args.Language)
+	}
+
+	params.Set("safesearch", strconv.Itoa(args.SafeSearch))
+
+	if args.TimeRange != "" {
+		params.Set("time_range", args.TimeRange)
+	}
+
+	if args.Categories != "" {
+		params.Set("categories", args.Categories)
+	}
+
+	if args.Engines != "" {
+		params.Set("engines", args.Engines)
+	}
+
+	if args.Pageno != nil {
+		params.Set("pageno", strconv.Itoa(*args.Pageno))
+	}
+
+	return params.Encode()
+}
+
+func TestEncodeSearchParamsParity(t *testing.T) {
+	t.Parallel()
+
+	pagenoZero := 0
+	pagenoTwo := 2
+	pagenoNeg := -5
+	pagenoLarge := 987654321
+
+	tests := []struct {
+		name string
+		args *SearchArgs
+	}{
+		{
+			name: "empty query minimal",
+			args: &SearchArgs{},
+		},
+		{
+			name: "minimal query",
+			args: &SearchArgs{Query: "hello world"},
+		},
+		{
+			name: "all fields set",
+			args: &SearchArgs{
+				Query:      "golang & testing + benchmark = fast?",
+				Language:   "zh-TW",
+				SafeSearch: 2,
+				TimeRange:  "month",
+				Categories: "general,news,science",
+				Engines:    "google,bing,duckduckgo",
+				Pageno:     &pagenoTwo,
+			},
+		},
+		{
+			name: "unicode and special characters",
+			args: &SearchArgs{
+				Query:      "台灣 繁體中文 🚀 %20 /path?a=1#frag",
+				Language:   "ja/JP",
+				SafeSearch: 1,
+				TimeRange:  "year & day",
+				Categories: "it,social media",
+				Engines:    "brave+qwant",
+				Pageno:     &pagenoLarge,
+			},
+		},
+		{
+			name: "zero and negative pageno",
+			args: &SearchArgs{
+				Query:      "edge",
+				SafeSearch: -1,
+				Pageno:     &pagenoZero,
+			},
+		},
+		{
+			name: "negative pageno only",
+			args: &SearchArgs{
+				Query:  "neg",
+				Pageno: &pagenoNeg,
+			},
+		},
+		{
+			name: "only categories and time_range",
+			args: &SearchArgs{
+				Query:      "partial",
+				Categories: "images",
+				TimeRange:  "week",
+			},
+		},
+		{
+			name: "only engines and language",
+			args: &SearchArgs{
+				Query:    "partial2",
+				Engines:  "wikipedia",
+				Language: "en-US",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := encodeSearchParams(tt.args)
+			want := referenceEncodeSearchParams(tt.args)
+
+			if got != want {
+				t.Fatalf("encodeSearchParams() = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestDefaultPOSTHeadersAndSetBrowserHeadersIsolation(t *testing.T) {
+	t.Parallel()
+
+	if len(defaultPOSTHeaders) != postRequestHeaderCount {
+		t.Fatalf("len(defaultPOSTHeaders) = %d, want %d", len(defaultPOSTHeaders), postRequestHeaderCount)
+	}
+
+	req1, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://search.example.com/search", http.NoBody)
+	if err != nil {
+		t.Fatalf("NewRequest() error = %v", err)
+	}
+
+	req1.Header.Set("X-Existing", "keep")
+	setBrowserHeaders(req1)
+
+	if req1.Header.Get("X-Existing") != "keep" {
+		t.Fatalf("existing header was clobbered")
+	}
+
+	origUA := req1.Header.Get("User-Agent")
+	req1.Header.Set("User-Agent", "mutated")
+
+	if got := defaultBrowserHeaders.Get("User-Agent"); got != origUA {
+		t.Fatalf("defaultBrowserHeaders mutated: got %q, want %q", got, origUA)
 	}
 }

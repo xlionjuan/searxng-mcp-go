@@ -3,6 +3,7 @@ package searxng
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"testing"
 
 	"searxng-mcp-go/internal/testhelper"
@@ -255,6 +256,61 @@ func BenchmarkNormalizeResponseAnswersInfoboxesBounded(b *testing.B) {
 			for b.Loop() {
 				fresh := *resp
 				s.normalizeResponse(&fresh, args)
+			}
+		})
+	}
+}
+
+// ============================================================================
+// Request Building Benchmarks
+// ============================================================================
+
+func BenchmarkBuildSearchRequest(b *testing.B) {
+	parsed, err := url.Parse("https://search.example.com/search")
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	s := &SearXNGSearcher{
+		searchEndpoint:    parsed,
+		searchEndpointStr: parsed.String(),
+	}
+	ctx := b.Context()
+	pageno := 2
+
+	cases := []struct {
+		name string
+		args *SearchArgs
+	}{
+		{
+			name: "minimal",
+			args: &SearchArgs{
+				Query: "golang testing",
+			},
+		},
+		{
+			name: "full_args",
+			args: &SearchArgs{
+				Query:      "golang testing & benchmarking",
+				Language:   "en",
+				SafeSearch: 1,
+				TimeRange:  "month",
+				Categories: "general,news",
+				Engines:    "google,bing",
+				Pageno:     &pageno,
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+
+			for b.Loop() {
+				_, _, reqErr := s.buildSearchRequest(ctx, tc.args)
+				if reqErr != nil {
+					b.Fatal(reqErr)
+				}
 			}
 		})
 	}

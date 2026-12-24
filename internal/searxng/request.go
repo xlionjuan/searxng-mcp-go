@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -24,6 +25,35 @@ var defaultUserAgent = "Mozilla/5.0 (X11; Linux x86_64)" +
 // defaultChromeVersion to stay in sync with defaultUserAgent (ADR-015).
 var defaultSecChUa = `"Google Chrome";v="` + defaultChromeVersion +
 	`", "Not.A/Brand";v="8", "Chromium";v="` + defaultChromeVersion + `"`
+
+// defaultBrowserHeaders holds the pre-canonicalized browser-emulation headers
+// cloned onto outgoing requests to avoid repeated Header.Set allocations.
+var defaultBrowserHeaders = http.Header{
+	"User-Agent": {defaultUserAgent},
+	"Accept": {
+		"text/html,application/xhtml+xml,application/xml;q=0.9," +
+			"image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+	},
+	"Accept-Language":    {"en-US,en;q=0.9"},
+	"Sec-Fetch-Mode":     {"navigate"},
+	"Sec-Fetch-Dest":     {"document"},
+	"Sec-Fetch-Site":     {"none"},
+	"Sec-Fetch-User":     {"?1"},
+	"Sec-Ch-Ua":          {defaultSecChUa},
+	"Sec-Ch-Ua-Mobile":   {"?0"},
+	"Sec-Ch-Ua-Platform": {`"Linux"`},
+	"Priority":           {"u=0, i"},
+}
+
+// defaultPOSTHeaders holds the pre-canonicalized headers for POST search
+// requests (Content-Type plus the 11 browser-emulation headers) so cloning
+// replaces 12 Header.Set calls and per-header slice allocations.
+var defaultPOSTHeaders = func() http.Header {
+	hdr := defaultBrowserHeaders.Clone()
+	hdr.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	return hdr
+}()
 
 // postRequestHeaderCount is the exact number of headers set on a POST search
 // request (Content-Type plus the 11 browser-emulation headers).
@@ -59,6 +89,70 @@ func computeSearchEndpoint(parsed *url.URL) *url.URL {
 	return endpoint
 }
 
+// encodeSearchParams encodes SearchArgs as application/x-www-form-urlencoded
+// form data in strict lexicographical key order (categories, engines, format,
+// language, pageno, q, safesearch, time_range) so its output is byte-for-byte
+// identical to url.Values.Encode() without allocating a map or key slice.
+func encodeSearchParams(args *SearchArgs) string {
+	const (
+		fixedOverhead  = 40
+		intBufCapacity = 20
+		decimalBase    = 10
+	)
+
+	var (
+		buf    strings.Builder
+		numBuf [intBufCapacity]byte
+	)
+
+	buf.Grow(
+		fixedOverhead +
+			len(args.Categories) +
+			len(args.Engines) +
+			len(args.Language) +
+			len(args.Query) +
+			len(args.TimeRange),
+	)
+
+	if args.Categories != "" {
+		buf.WriteString("categories=")
+		buf.WriteString(url.QueryEscape(args.Categories))
+		buf.WriteByte('&')
+	}
+
+	if args.Engines != "" {
+		buf.WriteString("engines=")
+		buf.WriteString(url.QueryEscape(args.Engines))
+		buf.WriteByte('&')
+	}
+
+	buf.WriteString("format=json&")
+
+	if args.Language != "" {
+		buf.WriteString("language=")
+		buf.WriteString(url.QueryEscape(args.Language))
+		buf.WriteByte('&')
+	}
+
+	if args.Pageno != nil {
+		buf.WriteString("pageno=")
+		buf.Write(strconv.AppendInt(numBuf[:0], int64(*args.Pageno), decimalBase))
+		buf.WriteByte('&')
+	}
+
+	buf.WriteString("q=")
+	buf.WriteString(url.QueryEscape(args.Query))
+	buf.WriteString("&safesearch=")
+	buf.Write(strconv.AppendInt(numBuf[:0], int64(args.SafeSearch), decimalBase))
+
+	if args.TimeRange != "" {
+		buf.WriteString("&time_range=")
+		buf.WriteString(url.QueryEscape(args.TimeRange))
+	}
+
+	return buf.String()
+}
+
 // buildSearchRequest constructs an HTTP request for searching SearXNG.
 // It uses the precomputed search endpoint string and only encodes per-request
 // form parameters; the endpoint path is never re-derived here.
@@ -67,63 +161,32 @@ func (s *SearXNGSearcher) buildSearchRequest(ctx context.Context, args *SearchAr
 		return nil, "", NewSearXNGError(0, "", "", errSearchEndpointNotPrecomputed)
 	}
 
-	params := url.Values{}
-	params.Set("q", args.Query)
-	params.Set("format", "json")
-
-	if args.Language != "" {
-		params.Set("language", args.Language)
-	}
-
-	params.Set("safesearch", strconv.Itoa(args.SafeSearch))
-
-	if args.TimeRange != "" {
-		params.Set("time_range", args.TimeRange)
-	}
-
-	if args.Categories != "" {
-		params.Set("categories", args.Categories)
-	}
-
-	if args.Engines != "" {
-		params.Set("engines", args.Engines)
-	}
-
-	if args.Pageno != nil {
-		params.Set("pageno", strconv.Itoa(*args.Pageno))
-	}
-
 	endpointStr := s.searchEndpointStr
 	if endpointStr == "" {
 		endpointStr = s.searchEndpoint.String()
 	}
 
-	postBodyStr := params.Encode()
+	postBodyStr := encodeSearchParams(args)
 
 	postReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpointStr, strings.NewReader(postBodyStr))
 	if err != nil {
 		return nil, "", NewSearXNGError(0, "", "", fmt.Errorf("%w: %w", errRequestCreateFailed, err))
 	}
 
-	postReq.Header = make(http.Header, postRequestHeaderCount)
-	postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	setBrowserHeaders(postReq)
+	postReq.Header = defaultPOSTHeaders.Clone()
 
 	return postReq, postBodyStr, nil
 }
 
 // setBrowserHeaders sets browser-like HTTP headers to bypass SearXNG bot detection.
 func setBrowserHeaders(req *http.Request) {
-	req.Header.Set("User-Agent", defaultUserAgent)
-	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,"+
-		"image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7")
-	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
-	req.Header.Set("Sec-Fetch-Mode", "navigate")
-	req.Header.Set("Sec-Fetch-Dest", "document")
-	req.Header.Set("Sec-Fetch-Site", "none")
-	req.Header.Set("Sec-Fetch-User", "?1")
-	req.Header.Set("Sec-Ch-Ua", defaultSecChUa)
-	req.Header.Set("Sec-Ch-Ua-Mobile", "?0")
-	req.Header.Set("Sec-Ch-Ua-Platform", `"Linux"`)
-	req.Header.Set("Priority", "u=0, i")
+	if len(req.Header) == 0 {
+		req.Header = defaultBrowserHeaders.Clone()
+
+		return
+	}
+
+	for key, vals := range defaultBrowserHeaders {
+		req.Header[key] = slices.Clone(vals)
+	}
 }
