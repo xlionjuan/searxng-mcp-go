@@ -39,7 +39,7 @@ func TestSearch_TimeoutZeroWithBackgroundContext(t *testing.T) {
 		Query: "test",
 	}
 
-	result, err := testPerformSearch(context.Background(), t, cfg, args)
+	result, err := testPerformSearch(t.Context(), t, cfg, args)
 	if err != nil {
 		t.Fatalf("Search() error = %v, want nil (timeout=0 should not cancel)", err)
 	}
@@ -75,7 +75,7 @@ func TestSearch_RetryAfterRequestTimeout(t *testing.T) {
 
 		searcher := newRetrySearcher(t, "https://search.example.com", transport, 2)
 
-		result, err := searcher.Search(context.Background(), &searxng.SearchArgs{Query: "test"})
+		result, err := searcher.Search(t.Context(), &searxng.SearchArgs{Query: "test"})
 		if err != nil {
 			t.Fatalf("Search() error = %v, want nil (retries should not be preempted by request timeout)", err)
 		}

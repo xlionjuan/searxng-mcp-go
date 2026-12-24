@@ -1862,8 +1862,14 @@ func TestRunCLIMode_TimeoutZeroRejected(t *testing.T) {
 func TestRunCLIMode_TimeoutExceeded(t *testing.T) {
 	t.Parallel()
 
-	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
-		time.Sleep(5 * time.Second)
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		// Drain r.Body so net/http detects client disconnect and cancels r.Context().
+		_, err := io.Copy(io.Discard, r.Body)
+		if err != nil {
+			return
+		}
+
+		<-r.Context().Done()
 	}))
 	defer server.Close()
 
@@ -1893,13 +1899,17 @@ func TestRunCLIMode_TimeoutIsPerRequestNotOverall(t *testing.T) {
 
 	var attempts atomic.Int32
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := attempts.Add(1)
 		if n == 1 {
-			// Exceed the per-request timeout so the first attempt is
-			// canceled. Under the old CLI behavior this would also have
-			// exhausted the overall search deadline, preventing retries.
-			time.Sleep(100 * time.Millisecond)
+			// Hold the first request open until the client's per-request
+			// timeout cancels it. Drain r.Body so net/http detects disconnect.
+			_, err := io.Copy(io.Discard, r.Body)
+			if err != nil {
+				return
+			}
+
+			<-r.Context().Done()
 
 			return
 		}
@@ -1912,9 +1922,9 @@ func TestRunCLIMode_TimeoutIsPerRequestNotOverall(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// Per-request timeout is shorter than the first request sleep, but the
-	// overall search is bounded by context.Background() (no deadline), so
-	// retries can still succeed.
+	// The first request is held open until the per-request timeout cancels it,
+	// while the overall search is bounded by context.Background() (no deadline),
+	// so retries can still succeed.
 	timeout := 50 * time.Millisecond
 	maxRetries := 1
 	flags := &CLIFlags{
