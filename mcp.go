@@ -278,6 +278,13 @@ func (m mcpFirstMessage) hasStatelessProtocolMeta() bool {
 	return ok
 }
 
+// searcher is the minimal interface the MCP handler needs from a search provider.
+type searcher interface {
+	Search(ctx context.Context, args *searxng.SearchArgs) (*searxng.SearchResponse, error)
+}
+
+var _ searcher = (*searxng.SearXNGSearcher)(nil)
+
 // closableSearcher is the lifecycle interface runMCPServerWithContext needs to
 // serve search requests and immediately cancel in-flight searches on shutdown.
 type closableSearcher interface {
@@ -372,13 +379,6 @@ func runMCPServerWithContext(
 
 	return nil
 }
-
-// searcher is the minimal interface the MCP handler needs from a search provider.
-type searcher interface {
-	Search(ctx context.Context, args *searxng.SearchArgs) (*searxng.SearchResponse, error)
-}
-
-var _ searcher = (*searxng.SearXNGSearcher)(nil)
 
 // NewSearchToolHandler creates an MCP tool handler function that performs SearXNG searches.
 // It returns a function suitable for use as an mcp.ToolHandler, which validates the search
