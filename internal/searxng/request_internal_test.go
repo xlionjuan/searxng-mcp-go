@@ -1,8 +1,10 @@
 package searxng
 
 import (
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -591,10 +593,132 @@ func TestDefaultPOSTHeadersAndSetBrowserHeadersIsolation(t *testing.T) {
 		t.Fatalf("existing header was clobbered")
 	}
 
-	origUA := req1.Header.Get("User-Agent")
-	req1.Header.Set("User-Agent", "mutated")
+	origUA := req1.Header["User-Agent"][0]
+	req1.Header["User-Agent"][0] = "mutated-get"
 
-	if got := defaultBrowserHeaders.Get("User-Agent"); got != origUA {
-		t.Fatalf("defaultBrowserHeaders mutated: got %q, want %q", got, origUA)
+	if got := defaultBrowserHeaders["User-Agent"][0]; got != origUA {
+		t.Fatalf("defaultBrowserHeaders backing slice mutated via setBrowserHeaders: got %q, want %q", got, origUA)
+	}
+
+	searcher := newRequestTestSearcher(t, "https://search.example.com")
+
+	postReq, _, err := searcher.buildSearchRequest(t.Context(), &SearchArgs{Query: "test"})
+	if err != nil {
+		t.Fatalf("buildSearchRequest() error = %v", err)
+	}
+
+	origPostUA := postReq.Header["User-Agent"][0]
+	postReq.Header["User-Agent"][0] = "mutated-post"
+
+	if got := defaultPOSTHeaders["User-Agent"][0]; got != origPostUA {
+		t.Fatalf("defaultPOSTHeaders backing slice mutated via buildSearchRequest: got %q, want %q", got, origPostUA)
+	}
+}
+
+func TestBuildSearchRequest_ExactHeaderParity(t *testing.T) {
+	t.Parallel()
+
+	want := make(http.Header, postRequestHeaderCount)
+	want.Set("Content-Type", "application/x-www-form-urlencoded")
+	want.Set("User-Agent", defaultUserAgent)
+	want.Set(
+		"Accept",
+		"text/html,application/xhtml+xml,application/xml;q=0.9,"+
+			"image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+	)
+	want.Set("Accept-Language", "en-US,en;q=0.9")
+	want.Set("Sec-Fetch-Mode", "navigate")
+	want.Set("Sec-Fetch-Dest", "document")
+	want.Set("Sec-Fetch-Site", "none")
+	want.Set("Sec-Fetch-User", "?1")
+	want.Set("Sec-Ch-Ua", defaultSecChUa)
+	want.Set("Sec-Ch-Ua-Mobile", "?0")
+	want.Set("Sec-Ch-Ua-Platform", `"Linux"`)
+	want.Set("Priority", "u=0, i")
+
+	searcher := newRequestTestSearcher(t, "https://search.example.com")
+
+	req, _, err := searcher.buildSearchRequest(t.Context(), &SearchArgs{Query: "parity"})
+	if err != nil {
+		t.Fatalf("buildSearchRequest() error = %v", err)
+	}
+
+	if !maps.EqualFunc(req.Header, want, slices.Equal) {
+		t.Fatalf("POST headers mismatch:\ngot:  %#v\nwant: %#v", req.Header, want)
+	}
+}
+
+//nolint:paralleltest // overrides package-level ADR-015 header variables during this test
+func TestBrowserHeaderOverrides(t *testing.T) {
+	origUA := defaultUserAgent
+	origSecChUa := defaultSecChUa
+
+	t.Cleanup(func() {
+		defaultUserAgent = origUA
+		defaultSecChUa = origSecChUa
+	})
+
+	const (
+		customUA      = "CustomTestAgent/1.0"
+		customSecChUa = `"Custom";v="1"`
+	)
+
+	defaultUserAgent = customUA
+	defaultSecChUa = customSecChUa
+
+	searcher := newRequestTestSearcher(t, "https://search.example.com")
+
+	postReq, _, err := searcher.buildSearchRequest(t.Context(), &SearchArgs{Query: "override"})
+	if err != nil {
+		t.Fatalf("buildSearchRequest() error = %v", err)
+	}
+
+	if got := postReq.Header.Get("User-Agent"); got != customUA {
+		t.Fatalf("POST User-Agent = %q, want %q", got, customUA)
+	}
+
+	if got := postReq.Header.Get("Sec-Ch-Ua"); got != customSecChUa {
+		t.Fatalf("POST Sec-Ch-Ua = %q, want %q", got, customSecChUa)
+	}
+
+	getEmpty, err := http.NewRequestWithContext(
+		t.Context(),
+		http.MethodGet,
+		"https://search.example.com/search",
+		http.NoBody,
+	)
+	if err != nil {
+		t.Fatalf("NewRequest() error = %v", err)
+	}
+
+	setBrowserHeaders(getEmpty)
+
+	if got := getEmpty.Header.Get("User-Agent"); got != customUA {
+		t.Fatalf("GET (empty) User-Agent = %q, want %q", got, customUA)
+	}
+
+	if got := getEmpty.Header.Get("Sec-Ch-Ua"); got != customSecChUa {
+		t.Fatalf("GET (empty) Sec-Ch-Ua = %q, want %q", got, customSecChUa)
+	}
+
+	getPreset, err := http.NewRequestWithContext(
+		t.Context(),
+		http.MethodGet,
+		"https://search.example.com/search",
+		http.NoBody,
+	)
+	if err != nil {
+		t.Fatalf("NewRequest() error = %v", err)
+	}
+
+	getPreset.Header.Set("X-Keep", "1")
+	setBrowserHeaders(getPreset)
+
+	if got := getPreset.Header.Get("User-Agent"); got != customUA {
+		t.Fatalf("GET (preset) User-Agent = %q, want %q", got, customUA)
+	}
+
+	if got := getPreset.Header.Get("Sec-Ch-Ua"); got != customSecChUa {
+		t.Fatalf("GET (preset) Sec-Ch-Ua = %q, want %q", got, customSecChUa)
 	}
 }

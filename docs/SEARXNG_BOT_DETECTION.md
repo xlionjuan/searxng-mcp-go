@@ -38,9 +38,10 @@ Our local test server explicitly disables `link_token` (see `docs/agents/test-se
 
 ## MCP Server Implementation
 
-Our HTTP headers are set via `setBrowserHeaders()` in
-`internal/searxng/request.go`. POST requests and the opt-in GET fallback share
-the same function to emulate browser-like headers and pass the limiter filters.
+POST search requests clone the precomputed `defaultPOSTHeaders`, and the opt-in
+GET fallback uses `setBrowserHeaders()` in `internal/searxng/request.go`. Both
+paths share `defaultBrowserHeaders` and the ADR-015 browser-emulation headers
+(`defaultUserAgent` and `defaultSecChUa`) to pass the limiter filters.
 
 ### Browser-mimicry headers we set
 

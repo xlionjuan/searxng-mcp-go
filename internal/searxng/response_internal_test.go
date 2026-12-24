@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"searxng-mcp-go/internal/searxng/answer"
 	"searxng-mcp-go/internal/testhelper"
@@ -168,6 +169,10 @@ func TestReadLimitedBodyContentLengthHints(t *testing.T) {
 		if string(data) != `{"ok":true}` {
 			t.Fatalf("data = %q, want %q", data, `{"ok":true}`)
 		}
+
+		if cap(data) > maxInitialBodyHint {
+			t.Fatalf("cap(data) = %d, want <= %d", cap(data), maxInitialBodyHint)
+		}
 	})
 
 	t.Run("underreported Content-Length grows cleanly", func(t *testing.T) {
@@ -251,6 +256,62 @@ func TestReadBodyWithLimitHintBoundaries(t *testing.T) {
 			t.Fatalf("data = %q, want %q", data, "ok")
 		}
 	})
+}
+
+var errTestJoinedReadFailed = errors.New("read failed")
+
+func TestReadBodyWithLimitHintErrorsAndUTF8(t *testing.T) {
+	t.Parallel()
+
+	t.Run("hinted read does not swallow joined io.EOF error", func(t *testing.T) {
+		t.Parallel()
+
+		joinedErr := errors.Join(io.EOF, errTestJoinedReadFailed)
+		reader := io.NopCloser(errReaderFunc(func(p []byte) (int, error) {
+			n := copy(p, "partial")
+
+			return n, joinedErr
+		}))
+
+		_, _, err := readBodyWithLimitHint(reader, 100, 10)
+		if err == nil {
+			t.Fatal("readBodyWithLimitHint() error = nil, want joined error")
+		}
+
+		if !errors.Is(err, joinedErr) {
+			t.Fatalf("readBodyWithLimitHint() error = %v, want %v", err, joinedErr)
+		}
+	})
+
+	t.Run("hinted read truncates multi-byte UTF-8 rune on valid boundary", func(t *testing.T) {
+		t.Parallel()
+
+		// "a" (1 byte) + "é" (2 bytes) + "中" (3 bytes) = 6 bytes; limit 4 splits "中".
+		input := "aé中"
+
+		data, truncated, err := readBodyWithLimitHint(io.NopCloser(strings.NewReader(input)), 4, int64(len(input)))
+		if err != nil {
+			t.Fatalf("readBodyWithLimitHint() error = %v", err)
+		}
+
+		if !truncated {
+			t.Fatal("readBodyWithLimitHint() truncated = false, want true")
+		}
+
+		if !utf8.Valid(data) {
+			t.Fatalf("truncated data is not valid UTF-8: %x", data)
+		}
+
+		if string(data) != "aé" {
+			t.Fatalf("data = %q, want %q", data, "aé")
+		}
+	})
+}
+
+type errReaderFunc func([]byte) (int, error)
+
+func (f errReaderFunc) Read(p []byte) (int, error) {
+	return f(p)
 }
 
 // --- isHTMLResponse tests ---

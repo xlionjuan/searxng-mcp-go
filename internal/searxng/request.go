@@ -174,6 +174,10 @@ func (s *SearXNGSearcher) buildSearchRequest(ctx context.Context, args *SearchAr
 	}
 
 	postReq.Header = defaultPOSTHeaders.Clone()
+	// Refresh the two ADR-015 dynamic values in-place (zero extra allocs) so
+	// test overrides of defaultUserAgent / defaultSecChUa still take effect.
+	postReq.Header["User-Agent"][0] = defaultUserAgent
+	postReq.Header["Sec-Ch-Ua"][0] = defaultSecChUa
 
 	return postReq, postBodyStr, nil
 }
@@ -182,11 +186,12 @@ func (s *SearXNGSearcher) buildSearchRequest(ctx context.Context, args *SearchAr
 func setBrowserHeaders(req *http.Request) {
 	if len(req.Header) == 0 {
 		req.Header = defaultBrowserHeaders.Clone()
-
-		return
+	} else {
+		for key, vals := range defaultBrowserHeaders {
+			req.Header[key] = slices.Clone(vals)
+		}
 	}
 
-	for key, vals := range defaultBrowserHeaders {
-		req.Header[key] = slices.Clone(vals)
-	}
+	req.Header["User-Agent"][0] = defaultUserAgent
+	req.Header["Sec-Ch-Ua"][0] = defaultSecChUa
 }

@@ -136,7 +136,7 @@ func readWithHint(reader io.Reader, capHint int, maxRead int64) ([]byte, error) 
 		data = data[:len(data)+readBytes]
 
 		if err != nil {
-			if errors.Is(err, io.EOF) {
+			if err == io.EOF {
 				return data, nil
 			}
 
