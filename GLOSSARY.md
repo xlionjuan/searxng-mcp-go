@@ -50,7 +50,7 @@ _Avoid_: DeadEngines, FailedEngines
 
 **SearXNGError**: An error originating from the SearXNG service layer, carrying HTTP status code, response content type, a truncated body preview, and the underlying cause.
 
-**HTMLResponseError**: A specialized **SearXNGError** returned when the SearXNG server responds with an HTML page instead of JSON — signaling that `format=json` is likely not enabled on the instance.
+**HTMLResponseError**: An error type distinct from **SearXNGError**, returned when the SearXNG server responds with an HTML page instead of JSON — signaling that `format=json` is likely not enabled on the instance.
 
 ### Search Behavior
 
@@ -84,7 +84,7 @@ _Avoid_: prepareMCPStdin (internal helper name)
 - **Debug Mode** gates exposure of **UnresponsiveEngines** in JSON output and enables verbose HTTP logging to stderr.
 - **CLIFlags** maps to **SearchArgs** plus mode-selection, transport, and retry controls (`--json`, `--help`, `--version`, `--debug`, `--searxng-url`, `--timeout`, `--max-retries`, `--allow-get-fallback`).
 - **ValidationError** is returned when **SearchArgs** fail pre-request validation before any HTTP call.
-- **SearXNGError** represents HTTP-level failures from SearXNG; **HTMLResponseError** is its specialized case when HTML is returned instead of JSON.
+- **SearXNGError** and **HTMLResponseError** are distinct, independent error types: **SearXNGError** represents service-layer and HTTP-level failures from SearXNG, while **HTMLResponseError** represents an HTML response returned instead of JSON (it is not a **SearXNGError** and does not carry **SearXNGError** status/content-type details).
 - **Config** reads the SearXNG URL from **CLIFlags** or `SEARXNG_URL` (failing if neither is set) and enables **GET Fallback** only when explicitly opted in.
 
 ## Example dialogue

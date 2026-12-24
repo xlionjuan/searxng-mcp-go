@@ -331,6 +331,8 @@ func TestMCPStdioE2E_PublishedDate(t *testing.T) {
 		"limit":    5,
 	}, stderr, &warnings, "publishedDate search")
 
+	verified := false
+
 	switch {
 	case isEmptyResults:
 		t.Log("publishedDate search: empty results (tolerated)")
@@ -353,10 +355,17 @@ func TestMCPStdioE2E_PublishedDate(t *testing.T) {
 		if !flags.hasHTTPURL {
 			t.Fatalf("no result had an http(s) URL\nresponse: %#v\nstderr:\n%s", response, stderr.String())
 		}
+
+		verified = true
 	}
 
 	warnings.Report(t)
-	t.Log("MCP stdio publishedDate verified")
+
+	if verified {
+		t.Log("MCP stdio publishedDate verified")
+	} else {
+		t.Log("MCP stdio publishedDate verification skipped due to empty live results (see WARNING SUMMARY)")
+	}
 }
 
 func TestMCPStdioE2E_UnicodeQueryRoundTrip(t *testing.T) {

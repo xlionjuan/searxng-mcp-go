@@ -237,23 +237,29 @@ Validation errors can come from two places. MCP SDK schema validation runs befor
 the search handler for JSON Schema constraints; handler validation runs after
 argument decoding for project-specific checks.
 
-The SDK version is pinned in `go.mod` (`github.com/modelcontextprotocol/go-sdk`)
-and the format is verified by `TestMCPErrors_InvalidInputs` against that pinned
-version. Treat the response-format strings below as the contract for that
-pinned version; a SDK upgrade must update both the table and the guarding test
-in the same change.
+The SDK version is pinned in `go.mod` (`github.com/modelcontextprotocol/go-sdk`).
+The strings below are **illustrative examples** of what `go-sdk` currently emits,
+not a byte-for-byte contract: `assertMCPValidationText` (in
+`e2e_helper_test.go`) asserts only that the error text contains the parameter
+name and, case-insensitively, `"argument"` for SDK schema errors or
+`"validation"` for handler validation errors. `TestMCPErrors_InvalidInputs`
+exercises SDK schema validation for `query` (>500 runes), `safesearch` (`-1`,
+`3`), `pageno` (`0`), `time_range` (`"week"`), and `limit` (`0`, `21`), and
+does not currently test missing `query` or `language` >35 runes.
+(`TestMCPErrors_IncorrectParams` separately covers wrong-type `limit` and
+`safesearch` plus an unexpected parameter.)
 
-SDK schema validation error examples:
+Illustrative SDK schema validation error examples:
 
-| Error Condition | Response Format (as received by MCP client) |
-|-----------------|---------------------------------------------|
+| Error Condition | Illustrative Response Format (as received by MCP client) |
+|-----------------|----------------------------------------------------------|
 | Missing `query` | `validating "arguments": ... "query" ...` |
-| Query too long (>500 runes) | `validating "arguments": ... "query" ...` |
-| Language too long (>35 runes) | `validating "arguments": ... "language" ...` |
-| Invalid `safesearch` value | `validating "arguments": ... "safesearch" ...` |
-| Invalid `pageno` value | `validating "arguments": ... "pageno" ...` |
-| Invalid `time_range` value | `validating "arguments": ... "time_range" ...` |
-| Invalid `limit` value | `validating "arguments": ... "limit" ...` |
+| Query too long (>500 runes) | `validating "arguments": ... /properties/query ...` |
+| Language too long (>35 runes) | `validating "arguments": ... /properties/language ...` |
+| Invalid `safesearch` value | `validating "arguments": ... /properties/safesearch ...` |
+| Invalid `pageno` value | `validating "arguments": ... /properties/pageno ...` |
+| Invalid `time_range` value | `validating "arguments": ... /properties/time_range ...` |
+| Invalid `limit` value | `validating "arguments": ... /properties/limit ...` |
 
 Handler validation error examples:
 
@@ -278,7 +284,8 @@ Search error examples — the response format depends on whether the error is a 
 | Network failure (wrapped as `SearXNGError`) | `Search error: searxng error (status 0): failed to execute search request: <error description>` (full error logged server-side) |
 | SearXNG HTTP error (4xx/5xx, wrapped as `SearXNGError`) | `Search error: searxng error (status <N>) - content-type <type>: <error description>` (full error logged server-side) |
 | POST `/search` rejected with 405/501 | `Search error: searxng error (status 405/501) - content-type <type>: search method rejected: SearXNG rejected the search request; check reverse proxy method handling or set SEARXNG_ALLOW_GET_FALLBACK=1 to opt in to GET fallback` (full error logged server-side; the `SEARXNG_ALLOW_GET_FALLBACK=1` hint is emitted only for HTTP `405` and `501`, not `403` which returns `forbidden: access denied`) |
-| GET fallback enabled but fails | `Search error: searxng error (status 405/501) - content-type <type>: search method rejected: SearXNG rejected the search request; check reverse proxy method handling or set SEARXNG_ALLOW_GET_FALLBACK=1 to opt in to GET fallback` — underlying `errGETFallbackUsed` + failure details logged server-side (note: `content-type <type>` is omitted when the original 405/501 response has no `Content-Type` header) |
+| GET fallback fails with transport error (or request-creation error) | `Search error: searxng error (status 405/501) - content-type <type>: search method rejected: SearXNG rejected the search request; check reverse proxy method handling or set SEARXNG_ALLOW_GET_FALLBACK=1 to opt in to GET fallback` — `executeGETfallback` joins the original POST `405`/`501` `SearXNGError` with the fallback error (`errGETFallbackUsed` + transport error on transport failure, or `errRequestCreateFailed` on request-creation failure); MCP surfaces the original POST `SearXNGError` while logging the full joined error server-side (`content-type <type>` is omitted when the original `405`/`501` response has no `Content-Type` header) |
+| GET fallback receives an HTTP error response (e.g., `403`, `405`, `500`) | The GET response passes through normal HTTP status handling and retry classification, so MCP returns the GET response's `SearXNGError` rather than the original POST `405`/`501` error (e.g., `Search error: searxng error (status 403) - content-type <type>: forbidden: access denied`; `content-type <type>` is omitted when the GET response has no `Content-Type` header; full error logged server-side) |
 | Empty results after exhausting retries | `Search error: searxng error (status 0): failed to execute search request: search returned empty results after all retries` |
 | Invalid JSON from SearXNG | `Search error: searxng error (status <N>) - content-type <type>: <error description>` (full error logged server-side) |
 | HTML response (JSON disabled) | `Search error: request failed` (full error logged server-side) |

@@ -1,6 +1,7 @@
 package searxng
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -129,6 +130,41 @@ func TestIsPrivateHost(t *testing.T) {
 		{name: "bracketed IPv4-mapped IPv6 private with port", host: "[::ffff:10.0.0.1]:8080", want: true},
 		{name: "IPv4-mapped IPv6 public", host: "::ffff:8.8.8.8", want: false},
 		{name: "non-RFC suffix with port", host: "printer.local:8080", want: false},
+		// IPv6 zone ID / .localhost spoofing edge cases (ADR-003)
+		{name: "public IPv6 with zone ending in .localhost", host: "2001:db8::1%eth0.localhost", want: false},
+		{
+			name: "bracketed public IPv6 with encoded zone ending in .localhost",
+			host: "[2001:db8::1%25eth0.localhost]",
+			want: false,
+		},
+		{
+			name: "bracketed public IPv6 with encoded zone ending in .localhost and port",
+			host: "[2001:db8::1%25eth0.localhost]:8080",
+			want: false,
+		},
+		{name: "public IPv6 documentation address", host: "2001:db8::1", want: false},
+		{name: "bracketed public IPv6 documentation address", host: "[2001:db8::1]", want: false},
+		{name: "link-local IPv6 with zone ending in .localhost", host: "fe80::1%eth0.localhost", want: true},
+		{
+			name: "bracketed link-local IPv6 with encoded zone ending in .localhost",
+			host: "[fe80::1%25eth0.localhost]",
+			want: true,
+		},
+		{name: "loopback IPv6 with zone id", host: "::1%lo0", want: true},
+		{name: "bracketed loopback IPv6 with encoded zone id", host: "[::1%25lo0]", want: true},
+		{name: "invalid host with zone ending in .localhost", host: "not-an-ip%eth0.localhost", want: false},
+		{name: "localhost with zone ending in .localhost", host: "localhost%eth0.localhost", want: false},
+		{name: "IPv4 with zone ending in .localhost", host: "127.0.0.1%eth0.localhost", want: false},
+		{
+			name: "IPv4-mapped IPv6 loopback with zone ending in .localhost",
+			host: "::ffff:127.0.0.1%eth0.localhost",
+			want: true,
+		},
+		{
+			name: "IPv4-mapped IPv6 public with zone ending in .localhost",
+			host: "::ffff:8.8.8.8%eth0.localhost",
+			want: false,
+		},
 	}
 
 	for _, tt := range tests {
@@ -137,6 +173,72 @@ func TestIsPrivateHost(t *testing.T) {
 
 			if got := isPrivateHost(tt.host); got != tt.want {
 				t.Fatalf("isPrivateHost(%q) = %v, want %v", tt.host, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNewSearXNGSearcher_HTTPWarningZoneID(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		rawURL   string
+		wantWarn bool
+	}{
+		{
+			name:     "public IPv6 with zone ending in .localhost warns",
+			rawURL:   "http://[2001:db8::1%25eth0.localhost]",
+			wantWarn: true,
+		},
+		{
+			name:     "public IPv6 without zone warns",
+			rawURL:   "http://[2001:db8::1]",
+			wantWarn: true,
+		},
+		{
+			name:     "link-local IPv6 with zone ending in .localhost does not warn",
+			rawURL:   "http://[fe80::1%25eth0.localhost]",
+			wantWarn: false,
+		},
+		{
+			name:     "loopback IPv6 with zone does not warn",
+			rawURL:   "http://[::1%25lo0]",
+			wantWarn: false,
+		},
+		{
+			name:     "localhost does not warn",
+			rawURL:   "http://localhost:8080",
+			wantWarn: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buf bytes.Buffer
+
+			logger := slog.New(slog.NewTextHandler(&buf, nil))
+
+			searcher, err := NewSearXNGSearcher(&Config{
+				SearXNGURL: tt.rawURL,
+				Logger:     logger,
+			}, false)
+			if err != nil {
+				t.Fatalf("NewSearXNGSearcher(%q) error = %v, want nil", tt.rawURL, err)
+			}
+
+			t.Cleanup(func() {
+				closeErr := searcher.Close()
+				if closeErr != nil {
+					t.Errorf("searcher.Close() error = %v", closeErr)
+				}
+			})
+
+			gotWarn := strings.Contains(buf.String(), "Using HTTP for non-private host")
+			if gotWarn != tt.wantWarn {
+				t.Fatalf("HTTP warning for %q = %v, want %v (logs: %q)", tt.rawURL, gotWarn, tt.wantWarn, buf.String())
 			}
 		})
 	}

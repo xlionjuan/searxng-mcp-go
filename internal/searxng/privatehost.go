@@ -58,19 +58,34 @@ func isPrivateHost(host string) bool {
 		host = host[1 : len(host)-1]
 	}
 
+	// Strip any IPv6 zone ID (e.g. "fe80::1%eth0" -> "fe80::1" or
+	// "2001:db8::1%eth0.localhost" -> "2001:db8::1") and classify literal IPs
+	// before applying the hostname-only localhost rule. Any host containing '%'
+	// that is not a valid IPv6 literal is rejected so a zone ID suffix cannot
+	// spoof ".localhost".
+	if baseHost, _, hasZone := strings.Cut(host, "%"); hasZone {
+		addr, parseErr := netip.ParseAddr(baseHost)
+		if parseErr != nil || !addr.Is6() {
+			return false
+		}
+
+		return isPrivateIP(addr)
+	}
+
+	addr, parseErr := netip.ParseAddr(host)
+	if parseErr == nil {
+		return isPrivateIP(addr)
+	}
+
 	lowerHost := strings.ToLower(host)
-	if lowerHost == "localhost" || strings.HasSuffix(lowerHost, ".localhost") {
-		return true
-	}
 
-	addr, err := netip.ParseAddr(host)
-	if err != nil {
-		return false
-	}
+	return lowerHost == "localhost" || strings.HasSuffix(lowerHost, ".localhost")
+}
 
-	// Strip IPv6 zone ID (e.g. "fe80::1%eth0" -> "fe80::1") and unmap
-	// IPv4-mapped IPv6 addresses (e.g. "::ffff:127.0.0.1" -> "127.0.0.1")
-	// before matching against the canonical prefix table.
+func isPrivateIP(addr netip.Addr) bool {
+	// Strip IPv6 zone ID and unmap IPv4-mapped IPv6 addresses
+	// (e.g. "::ffff:127.0.0.1" -> "127.0.0.1") before matching against the
+	// canonical prefix table.
 	addr = addr.WithZone("").Unmap()
 
 	return slices.ContainsFunc(privatePrefixes, func(prefix netip.Prefix) bool {

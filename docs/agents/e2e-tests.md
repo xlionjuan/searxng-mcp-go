@@ -15,8 +15,13 @@
   `news` engines supporting `time_range`, `bing news` omits `publishedDate` by
   design, `reuters` returns HTTP 401 and gets suspended, and other default
   `news` engines do not support `time_range`) — must not be broadened without
-  approval. Strict end-to-end `publishedDate` verification is covered by
-  `TestMCPStdioE2E_PublishedDate` (`duckduckgo news` without `time_range`). The
+  approval. Against the live server, `TestMCPStdioE2E_PublishedDate`
+  (`duckduckgo news` without `time_range`) verifies `publishedDate` when
+  results are returned, while still tolerating empty upstream results (logging
+  a skip rather than falsely claiming verification). Deterministic end-to-end
+  `publishedDate` propagation over MCP stdio is guaranteed on every run by
+  `TestMCPStdioMockServer_PublishedDatePropagation` in
+  `e2e_mockserver_test.go`. The
   `time_range="day"`, `"month"`, and `"year"` subtests are expected to
   potentially return zero results and log the outcome as
   `(persistent, expected)`; they are not downgraded to warnings and are not
@@ -37,8 +42,9 @@
 
 `.github/workflows/e2e.yml` wraps all E2E test suites — those matching
 `-run 'TestMCP'` (which covers the `TestMCPFunctional_*`, `TestMCPStdioE2E_*`,
-`TestMCPErrors_*`, `TestMCPLifecycle_*`, `TestMCPFirstMessage_*`,
-`TestMCPExitCode_StdinValidation`, and
+`TestMCPStdioMockServer_PublishedDatePropagation` (from
+`e2e_mockserver_test.go`), `TestMCPErrors_*`, `TestMCPLifecycle_*`,
+`TestMCPFirstMessage_*`, `TestMCPExitCode_StdinValidation`, and
 `TestMCPExitCode_SIGINTCancelsInFlightSearch` families) and `-run 'TestCLISmoke'` — in a
 native 3-attempt shell retry loop (`10s` delay between failed attempts). The
 `E2E test — MCP stdio (with retry)` and `E2E test — CLI smoke (with retry)`

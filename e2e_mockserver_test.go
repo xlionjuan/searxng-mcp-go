@@ -1,12 +1,21 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"searxng-mcp-go/internal/searxng"
 )
 
 // mockServerResponse is a minimal valid SearXNG JSON response body used by
@@ -253,4 +262,219 @@ func TestMockServerNetworkBoundaries(t *testing.T) {
 			}
 		})
 	}
+}
+
+type mockStderrBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *mockStderrBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.Write(p)
+}
+
+func (b *mockStderrBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.String()
+}
+
+type capturedSearchForm struct {
+	method     string
+	categories string
+	timeRange  string
+}
+
+func newPublishedDateMockServer(
+	t *testing.T,
+) (*httptest.Server, *atomic.Pointer[capturedSearchForm]) {
+	t.Helper()
+
+	const newsResponse = `{
+		"query": "technology",
+		"number_of_results": 2,
+		"results": [
+			{
+				"title": "First News Item",
+				"url": "https://example.com/news/1",
+				"content": "First mock news result.",
+				"engine": "mock news",
+				"publishedDate": "2026-06-15T12:00:00"
+			},
+			{
+				"title": "Second News Item",
+				"url": "https://example.com/news/2",
+				"content": "Second mock news result.",
+				"engine": "mock news",
+				"publishedDate": "2026-06-14T08:30:00Z"
+			}
+		],
+		"answers": [],
+		"infoboxes": [],
+		"suggestions": [],
+		"unresponsive_engines": []
+	}`
+
+	var captured atomic.Pointer[capturedSearchForm]
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		err := r.ParseForm()
+		if err != nil {
+			t.Logf("mock server ParseForm error: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+
+			return
+		}
+
+		captured.Store(&capturedSearchForm{
+			method:     r.Method,
+			categories: r.PostForm.Get("categories"),
+			timeRange:  r.PostForm.Get("time_range"),
+		})
+
+		w.Header().Set("Content-Type", "application/json")
+
+		_, writeErr := w.Write([]byte(newsResponse))
+		if writeErr != nil {
+			t.Logf("mock server write error: %v", writeErr)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	return server, &captured
+}
+
+func connectMockMCPSession(
+	ctx context.Context, t *testing.T, binPath, searxngURL string,
+) (*mcp.ClientSession, *mockStderrBuffer) {
+	t.Helper()
+
+	var stderr mockStderrBuffer
+
+	env := envWithout(
+		"SEARXNG_URL",
+		"SEARXNG_TIMEOUT",
+		"SEARXNG_MAX_RETRIES",
+		"SEARXNG_ALLOW_GET_FALLBACK",
+	)
+
+	env = append(env, "SEARXNG_URL="+searxngURL, "SEARXNG_MAX_RETRIES=0")
+
+	cmd := exec.CommandContext(ctx, binPath)
+	cmd.Env = env
+	cmd.Stderr = &stderr
+
+	var session *mcp.ClientSession
+
+	t.Cleanup(func() {
+		if session != nil {
+			closeErr := session.Close()
+			if closeErr != nil && !strings.Contains(closeErr.Error(), "signal: terminated") {
+				t.Logf("close MCP session: %v\nstderr:\n%s", closeErr, stderr.String())
+			}
+		}
+
+		if cmd.Process != nil && cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()    //nolint:errcheck // best-effort cleanup
+			_, _ = cmd.Process.Wait() //nolint:errcheck // best-effort cleanup
+		}
+	})
+
+	client := mcp.NewClient(&mcp.Implementation{
+		Name:    "searxng-mcp-go-mock-test",
+		Version: version,
+	}, nil)
+
+	var err error
+
+	session, err = client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
+	if err != nil {
+		t.Fatalf("connect MCP stdio session failed: %v\nstderr:\n%s", err, stderr.String())
+	}
+
+	return session, &stderr
+}
+
+func assertPublishedDateResponse(
+	t *testing.T,
+	result *mcp.CallToolResult,
+	stderr *mockStderrBuffer,
+	wantDates []string,
+) {
+	t.Helper()
+
+	if result.IsError {
+		t.Fatalf("tools/call search returned error: %#v\nstderr:\n%s", result.Content, stderr.String())
+	}
+
+	if len(result.Content) != 1 {
+		t.Fatalf("content length = %d, want 1\nstderr:\n%s", len(result.Content), stderr.String())
+	}
+
+	textContent, ok := result.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("content[0] type = %T, want *mcp.TextContent", result.Content[0])
+	}
+
+	var resp searxng.SearchResponse
+
+	err := json.Unmarshal([]byte(textContent.Text), &resp)
+	if err != nil {
+		t.Fatalf("unmarshal SearchResponse failed: %v\ntext:\n%s\nstderr:\n%s", err, textContent.Text, stderr.String())
+	}
+
+	if len(resp.Results) != len(wantDates) {
+		t.Fatalf("results length = %d, want %d\nresponse: %#v", len(resp.Results), len(wantDates), resp)
+	}
+
+	for i, wantDate := range wantDates {
+		got := resp.Results[i].PublishedDate
+		if got == nil || *got != wantDate {
+			t.Errorf("result[%d].PublishedDate = %v, want %q", i, got, wantDate)
+		}
+	}
+}
+
+// TestMCPStdioMockServer_PublishedDatePropagation deterministically verifies
+// end-to-end publishedDate preservation across the real MCP stdio subprocess
+// boundary using an in-process httptest mock SearXNG server.
+func TestMCPStdioMockServer_PublishedDatePropagation(t *testing.T) {
+	t.Parallel()
+
+	binPath, cleanup := buildTestBinary(t)
+	t.Cleanup(cleanup)
+
+	mockServer, captured := newPublishedDateMockServer(t)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	session, stderr := connectMockMCPSession(ctx, t, binPath, mockServer.URL)
+
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "search",
+		Arguments: map[string]any{
+			"query":      "technology",
+			"categories": "news",
+			"time_range": "month",
+			"limit":      5,
+		},
+	})
+	if err != nil {
+		t.Fatalf("tools/call search failed: %v\nstderr:\n%s", err, stderr.String())
+	}
+
+	form := captured.Load()
+	if form == nil || form.method != http.MethodPost || form.categories != "news" || form.timeRange != "month" {
+		t.Fatalf("captured upstream request = %+v, want POST categories=news time_range=month", form)
+	}
+
+	assertPublishedDateResponse(t, result, stderr, []string{
+		"2026-06-15T12:00:00",
+		"2026-06-14T08:30:00Z",
+	})
 }
