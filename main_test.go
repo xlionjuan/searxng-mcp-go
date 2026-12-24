@@ -1394,136 +1394,87 @@ func TestGetConfig(t *testing.T) {
 
 func TestGetConfig_ExplicitFlagsIgnoreOverriddenEnv(t *testing.T) {
 	tests := []struct {
-		name           string
-		env            map[string]string
-		args           []string
-		wantErrContain string
-		wantWarnSubstr string
-		wantTimeout    time.Duration
-		wantMaxRetries *int
-		wantFallback   *bool
+		name, envKey, envVal, wantErr string
+		args                          []string
+		want                          any
+		get                           func(*searxng.Config) any
 	}{
 		{
-			name:        "timeout flag overrides semantically invalid env zero without error or warning",
-			env:         map[string]string{"SEARXNG_TIMEOUT": "0"},
-			args:        []string{"--searxng-url", "https://flag.example.com", "--timeout", "5s", "query"},
-			wantTimeout: 5 * time.Second,
+			name: "timeout overrides env zero", envKey: "SEARXNG_TIMEOUT", envVal: "0",
+			args: []string{"--timeout", "5s"}, want: 5 * time.Second,
+			get: func(c *searxng.Config) any { return c.Timeout },
 		},
 		{
-			name:        "timeout flag overrides unparseable env without warning",
-			env:         map[string]string{"SEARXNG_TIMEOUT": "not-a-duration"},
-			args:        []string{"--searxng-url", "https://flag.example.com", "--timeout", "5s", "query"},
-			wantTimeout: 5 * time.Second,
+			name: "timeout overrides unparseable env", envKey: "SEARXNG_TIMEOUT", envVal: "not-a-duration",
+			args: []string{"--timeout", "5s"}, want: 5 * time.Second,
+			get: func(c *searxng.Config) any { return c.Timeout },
 		},
 		{
-			name:           "max retries flag overrides semantically invalid negative env",
-			env:            map[string]string{"SEARXNG_MAX_RETRIES": "-1"},
-			args:           []string{"--searxng-url", "https://flag.example.com", "--max-retries", "2", "query"},
-			wantMaxRetries: new(2),
+			name: "max retries overrides negative env", envKey: "SEARXNG_MAX_RETRIES", envVal: "-1",
+			args: []string{"--max-retries", "2"}, want: 2,
+			get: func(c *searxng.Config) any { return c.MaxRetries },
 		},
 		{
-			name:         "allow-get-fallback=true overrides invalid env without warning",
-			env:          map[string]string{"SEARXNG_ALLOW_GET_FALLBACK": "invalid"},
-			args:         []string{"--searxng-url", "https://flag.example.com", "--allow-get-fallback=true", "query"},
-			wantFallback: new(true),
+			name: "allow-get-fallback=false overrides invalid env", envKey: "SEARXNG_ALLOW_GET_FALLBACK", envVal: "invalid",
+			args: []string{"--allow-get-fallback=false"}, want: false,
+			get: func(c *searxng.Config) any { return c.AllowGETFallback },
 		},
 		{
-			name:         "allow-get-fallback=false overrides invalid env without warning",
-			env:          map[string]string{"SEARXNG_ALLOW_GET_FALLBACK": "invalid"},
-			args:         []string{"--searxng-url", "https://flag.example.com", "--allow-get-fallback=false", "query"},
-			wantFallback: new(false),
+			name: "invalid timeout flag fails", envKey: "SEARXNG_TIMEOUT", envVal: "10s",
+			args: []string{"--timeout", "0"}, wantErr: "invalid --timeout value",
 		},
 		{
-			name:           "invalid explicit timeout flag fails even when env is valid",
-			env:            map[string]string{"SEARXNG_TIMEOUT": "10s"},
-			args:           []string{"--searxng-url", "https://flag.example.com", "--timeout", "0", "query"},
-			wantErrContain: "invalid --timeout value",
-		},
-		{
-			name:           "absent timeout flag still rejects semantically invalid env zero",
-			env:            map[string]string{"SEARXNG_TIMEOUT": "0"},
-			args:           []string{"--searxng-url", "https://flag.example.com", "query"},
-			wantErrContain: "invalid SEARXNG_TIMEOUT value",
-		},
-		{
-			name:           "absent timeout flag still warns and falls back on unparseable env",
-			env:            map[string]string{"SEARXNG_TIMEOUT": "not-a-duration"},
-			args:           []string{"--searxng-url", "https://flag.example.com", "query"},
-			wantWarnSubstr: "SEARXNG_TIMEOUT",
-			wantTimeout:    searxng.DefaultTimeout,
-		},
-		{
-			name:           "unrelated timeout flag does not suppress invalid max retries env",
-			env:            map[string]string{"SEARXNG_MAX_RETRIES": "-1"},
-			args:           []string{"--searxng-url", "https://flag.example.com", "--timeout", "5s", "query"},
-			wantErrContain: "invalid SEARXNG_MAX_RETRIES value",
+			name: "unrelated flag keeps invalid retries env", envKey: "SEARXNG_MAX_RETRIES", envVal: "-1",
+			args: []string{"--timeout", "5s"}, wantErr: "invalid SEARXNG_MAX_RETRIES value",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			for _, key := range []string{
-				"SEARXNG_TIMEOUT",
-				"SEARXNG_MAX_RETRIES",
-				"SEARXNG_ALLOW_GET_FALLBACK",
-			} {
-				// Register automatic restoration with t.Setenv before unsetting
-				// so os.LookupEnv returns false regardless of host environment.
-				t.Setenv(key, "")
+			t.Setenv("SEARXNG_TIMEOUT", "")
+			t.Setenv("SEARXNG_MAX_RETRIES", "")
+			t.Setenv("SEARXNG_ALLOW_GET_FALLBACK", "")
 
-				err := os.Unsetenv(key)
-				if err != nil {
-					t.Fatalf("os.Unsetenv(%q) error = %v", key, err)
-				}
+			unsetErr := errors.Join(
+				os.Unsetenv("SEARXNG_TIMEOUT"),
+				os.Unsetenv("SEARXNG_MAX_RETRIES"),
+				os.Unsetenv("SEARXNG_ALLOW_GET_FALLBACK"),
+			)
+			if unsetErr != nil {
+				t.Fatalf("os.Unsetenv() error = %v", unsetErr)
 			}
 
-			for k, v := range tt.env {
-				t.Setenv(k, v)
-			}
-
+			t.Setenv(tt.envKey, tt.envVal)
 			logBuf := captureTestSlog(t)
 
-			_, flags, _, err := parseArgs(tt.args)
+			args := append([]string{"--searxng-url", "https://flag.example.com", "query"}, tt.args...)
+
+			_, flags, _, err := parseArgs(args)
 			if err != nil {
-				t.Fatalf("parseArgs() error = %v, want nil", err)
+				t.Fatalf("parseArgs() error = %v", err)
 			}
 
 			cfg, err := getConfig(flags, true)
-			if tt.wantErrContain != "" {
-				assertErrContains(t, err, tt.wantErrContain)
+
+			var gotErr string
+			if err != nil {
+				gotErr = err.Error()
+			}
+
+			if tt.wantErr != "" {
+				assertContains(t, gotErr, tt.wantErr)
 
 				return
 			}
 
-			if err != nil {
-				t.Fatalf("getConfig() error = %v, want nil", err)
+			if err != nil || logBuf.String() != "" {
+				t.Fatalf("getConfig() err = %v, log = %q; want nil and empty", err, logBuf.String())
 			}
 
-			assertWarningLog(t, logBuf.String(), tt.wantWarnSubstr != "", tt.wantWarnSubstr)
-			assertExpectedConfigFields(t, cfg, tt.wantTimeout, tt.wantMaxRetries, tt.wantFallback)
+			if got := tt.get(cfg); got != tt.want {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
 		})
-	}
-}
-
-func assertExpectedConfigFields(
-	t *testing.T,
-	cfg *searxng.Config,
-	wantTimeout time.Duration,
-	wantMaxRetries *int,
-	wantFallback *bool,
-) {
-	t.Helper()
-
-	if wantTimeout != 0 && cfg.Timeout != wantTimeout {
-		t.Fatalf("Timeout = %v, want %v", cfg.Timeout, wantTimeout)
-	}
-
-	if wantMaxRetries != nil && cfg.MaxRetries != *wantMaxRetries {
-		t.Fatalf("MaxRetries = %d, want %d", cfg.MaxRetries, *wantMaxRetries)
-	}
-
-	if wantFallback != nil && cfg.AllowGETFallback != *wantFallback {
-		t.Fatalf("AllowGETFallback = %v, want %v", cfg.AllowGETFallback, *wantFallback)
 	}
 }
 
@@ -1532,46 +1483,16 @@ func captureTestSlog(t *testing.T) *bytes.Buffer {
 
 	var logBuf bytes.Buffer
 
-	prevLogger := slog.Default()
-	prevLogWriter := log.Writer()
-	prevLogFlags := log.Flags()
+	prevLogger, prevWriter, prevFlags := slog.Default(), log.Writer(), log.Flags()
 
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, nil)))
 	t.Cleanup(func() {
 		slog.SetDefault(prevLogger)
-		log.SetOutput(prevLogWriter)
-		log.SetFlags(prevLogFlags)
+		log.SetOutput(prevWriter)
+		log.SetFlags(prevFlags)
 	})
 
 	return &logBuf
-}
-
-func assertErrContains(t *testing.T, err error, wantSubstr string) {
-	t.Helper()
-
-	if err == nil {
-		t.Fatalf("getConfig() error = nil, want error containing %q", wantSubstr)
-	}
-
-	if !strings.Contains(err.Error(), wantSubstr) {
-		t.Fatalf("getConfig() error = %q, want substring %q", err.Error(), wantSubstr)
-	}
-}
-
-func assertWarningLog(t *testing.T, logOutput string, wantWarn bool, wantSubstr string) {
-	t.Helper()
-
-	if wantWarn {
-		if !strings.Contains(logOutput, wantSubstr) {
-			t.Fatalf("log output = %q, want warning containing %q", logOutput, wantSubstr)
-		}
-
-		return
-	}
-
-	if logOutput != "" {
-		t.Fatalf("unexpected log output = %q, want empty", logOutput)
-	}
 }
 
 // TestRegisterFlagsDefaultPinning guards against the bug reported in

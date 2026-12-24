@@ -339,57 +339,57 @@ func TestNewSearchToolHandler(t *testing.T) {
 		assertContains(t, tc.Text, "Search error: searxng error (status 500) - content-type text/plain: boom")
 	})
 
+	const wantMsg = "Search error: searxng returned html instead of json - json output may not be enabled on the server"
+
 	t.Run("returns static HTMLResponseError message", func(t *testing.T) {
 		t.Parallel()
 
-		const wantMsg = "Search error: searxng returned html instead of json - json output may not be enabled on the server"
-
-		tests := []struct {
+		wrapped := fmt.Errorf("fetch: %w", &searxng.HTMLResponseError{
+			Body: "<html>secret</html>", UnderlyingErr: errMockSearcherBoom,
+		})
+		for _, tc := range []struct {
 			name string
 			err  error
 		}{
-			{
-				name: "direct HTMLResponseError",
-				err: &searxng.HTMLResponseError{
-					Body: "<html><title>SECRET_TOKEN</title></html>",
-				},
-			},
-			{
-				name: "wrapped HTMLResponseError",
-				err: fmt.Errorf(
-					"fetch failed: %w",
-					&searxng.HTMLResponseError{
-						Body:          "<html><body>secret query</body></html>",
-						UnderlyingErr: errMockSearcherBoom,
-					},
-				),
-			},
-		}
-
-		for _, tt := range tests {
-			t.Run(tt.name, func(t *testing.T) {
+			{name: "direct", err: &searxng.HTMLResponseError{Body: "<html>SECRET_TOKEN</html>"}},
+			{name: "wrapped", err: wrapped},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 
 				handler := NewSearchToolHandler(&mockSearcher{
-					searchFunc: func(_ context.Context, _ *searxng.SearchArgs) (*searxng.SearchResponse, error) {
-						return nil, tt.err
+					searchFunc: func(context.Context, *searxng.SearchArgs) (*searxng.SearchResponse, error) {
+						return nil, tc.err
 					},
 				})
+				res := callToolHandler(t, handler, searxng.SearchArgs{Query: "test"})
+				assertIsError(t, res)
 
-				result := callToolHandler(t, handler, searxng.SearchArgs{Query: "test"})
-				assertIsError(t, result)
-				tc := assertTextContent(t, result)
-
-				if tc.Text != wantMsg {
-					t.Fatalf("error text = %q, want %q", tc.Text, wantMsg)
-				}
-
-				for _, forbidden := range []string{"SECRET_TOKEN", "secret query", "<html>", "boom"} {
-					if strings.Contains(tc.Text, forbidden) {
-						t.Fatalf("error text %q must not leak %q", tc.Text, forbidden)
-					}
+				if got := assertTextContent(t, res).Text; got != wantMsg {
+					t.Fatalf("error text = %q, want %q", got, wantMsg)
 				}
 			})
+		}
+	})
+
+	t.Run("returns static message for HTML HTTP response", func(t *testing.T) {
+		t.Parallel()
+
+		searcher, cleanup := newTestSearcher(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+
+			_, err := w.Write([]byte("<html>SECRET_TOKEN</html>"))
+			if err != nil {
+				t.Errorf("write HTML response: %v", err)
+			}
+		})
+		defer cleanup()
+
+		res := callToolHandler(t, NewSearchToolHandler(searcher), searxng.SearchArgs{Query: "test"})
+		assertIsError(t, res)
+
+		if got := assertTextContent(t, res).Text; got != wantMsg {
+			t.Fatalf("error text = %q, want %q", got, wantMsg)
 		}
 	})
 
@@ -643,36 +643,4 @@ func TestMCP_DebugGatesUnresponsiveEngines(t *testing.T) {
 			t.Fatalf("expected engine name brave, got: %#v", pair[0])
 		}
 	})
-}
-
-func TestNewSearchToolHandler_HTMLResponseEndToEnd(t *testing.T) {
-	t.Parallel()
-
-	const wantMsg = "Search error: searxng returned html instead of json - json output may not be enabled on the server"
-
-	searcher, cleanup := newTestSearcher(t, func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-
-		_, err := w.Write([]byte("<html><body>SECRET_TOKEN</body></html>"))
-		if err != nil {
-			t.Errorf("failed to write HTML response: %v", err)
-		}
-	})
-	defer cleanup()
-
-	handler := NewSearchToolHandler(searcher)
-	result := callToolHandler(t, handler, searxng.SearchArgs{Query: "test"})
-	assertIsError(t, result)
-	tc := assertTextContent(t, result)
-
-	if tc.Text != wantMsg {
-		t.Fatalf("error text = %q, want %q", tc.Text, wantMsg)
-	}
-
-	for _, forbidden := range []string{"SECRET_TOKEN", "<html>"} {
-		if strings.Contains(tc.Text, forbidden) {
-			t.Fatalf("error text %q must not leak %q", tc.Text, forbidden)
-		}
-	}
 }
