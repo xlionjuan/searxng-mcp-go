@@ -5,7 +5,10 @@ import (
 	"strings"
 )
 
-const dedupPrefixRunes = 200
+const (
+	dedupPrefixRunes = 200
+	duckDuckGoEngine = "duckduckgo"
+)
 
 // DeduplicateAnswers filters out DuckDuckGo answers whose text is a prefix
 // (substring) of any infobox content. For each DuckDuckGo answer, the
@@ -25,6 +28,12 @@ func DeduplicateAnswers(answers []Answer, infoboxContents []string) []Answer {
 		return answers
 	}
 
+	// Fast path: when every answer is non-empty and none comes from DuckDuckGo,
+	// deduplication is a no-op, so return answers without allocating.
+	if allNonEmptyNonDDG(answers) {
+		return answers
+	}
+
 	filteredContents := filterNonEmpty(infoboxContents)
 	if len(filteredContents) == 0 {
 		return answers
@@ -33,12 +42,13 @@ func DeduplicateAnswers(answers []Answer, infoboxContents []string) []Answer {
 	var lowerInfoboxTexts []string
 
 	filtered := make([]Answer, 0, len(answers))
-	for _, ans := range answers {
+	for i := range answers {
+		ans := &answers[i]
 		if ans.Answer == "" {
 			continue
 		}
 
-		if ans.Engine == "duckduckgo" {
+		if ans.Engine == duckDuckGoEngine {
 			if answerPrefixMatch(ans.Answer, filteredContents, false) {
 				continue
 			}
@@ -52,10 +62,20 @@ func DeduplicateAnswers(answers []Answer, infoboxContents []string) []Answer {
 			}
 		}
 
-		filtered = append(filtered, ans)
+		filtered = append(filtered, *ans)
 	}
 
 	return filtered
+}
+
+func allNonEmptyNonDDG(answers []Answer) bool {
+	for i := range answers {
+		if answers[i].Answer == "" || answers[i].Engine == duckDuckGoEngine {
+			return false
+		}
+	}
+
+	return true
 }
 
 func filterNonEmpty(items []string) []string {

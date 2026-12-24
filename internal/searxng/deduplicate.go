@@ -2,6 +2,8 @@ package searxng
 
 import "searxng-mcp-go/internal/searxng/answer"
 
+const duckDuckGoEngine = "duckduckgo"
+
 // deduplicateAnswers filters out DuckDuckGo answers whose text is a prefix
 // (substring) of any infobox content. This is a thin wrapper that extracts
 // infobox content strings and delegates to the answer subpackage.
@@ -16,12 +18,28 @@ func deduplicateAnswers(answers []Answer, infoboxes []Infobox) []Answer {
 		return answers
 	}
 
+	// Fast path: when every answer is non-empty and none comes from DuckDuckGo,
+	// deduplication is a no-op, so avoid allocating the infobox contents slice.
+	if allNonEmptyNonDDG(answers) {
+		return answers
+	}
+
 	contents := make([]string, 0, len(infoboxes))
-	for _, ib := range infoboxes {
-		if ib.Content != "" {
-			contents = append(contents, ib.Content)
+	for i := range infoboxes {
+		if infoboxes[i].Content != "" {
+			contents = append(contents, infoboxes[i].Content)
 		}
 	}
 
 	return answer.DeduplicateAnswers(answers, contents)
+}
+
+func allNonEmptyNonDDG(answers []Answer) bool {
+	for i := range answers {
+		if answers[i].Answer == "" || answers[i].Engine == duckDuckGoEngine {
+			return false
+		}
+	}
+
+	return true
 }

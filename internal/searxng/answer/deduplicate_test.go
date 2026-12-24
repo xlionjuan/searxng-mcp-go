@@ -276,3 +276,104 @@ func TestDeduplicateAnswers_NonMatchingTruncation(t *testing.T) {
 		t.Errorf("expected 1 (no match after truncation), got %d", len(result))
 	}
 }
+
+func TestDeduplicateAnswers_EmptyAnswerWithEmptyInfoboxesPreserved(t *testing.T) {
+	t.Parallel()
+
+	answers := []answer.Answer{
+		{Answer: "", Engine: "ip"},
+		{Answer: "valid", Engine: "calculator"},
+	}
+
+	result := answer.DeduplicateAnswers(answers, []string{"", ""})
+	if len(result) != len(answers) {
+		t.Fatalf("expected original slice length %d when all infoboxes are empty, got %d", len(answers), len(result))
+	}
+}
+
+func TestDeduplicateAnswers_EmptyNonDDGAnswerDroppedWhenInfoboxNonEmpty(t *testing.T) {
+	t.Parallel()
+
+	answers := []answer.Answer{
+		{Answer: "", Engine: "ip"},
+		{Answer: "valid", Engine: "calculator"},
+	}
+
+	result := answer.DeduplicateAnswers(answers, []string{"non-empty infobox"})
+	if len(result) != 1 || result[0].Answer != "valid" {
+		t.Fatalf("expected only valid answer to remain, got %+v", result)
+	}
+}
+
+//nolint:paralleltest // testing.AllocsPerRun measures process-wide allocations and must not run in parallel
+func TestDeduplicateAnswers_AllNonEmptyNonDDGReturnsFastPath(t *testing.T) {
+	answers := []answer.Answer{
+		{Answer: "203.0.113.42", Engine: "ip"},
+		{Answer: "42", Engine: "calculator"},
+	}
+
+	allocs := testing.AllocsPerRun(100, func() {
+		_ = answer.DeduplicateAnswers(answers, []string{"203.0.113.42 and 42"})
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocations on non-DDG fast path, got %v", allocs)
+	}
+
+	result := answer.DeduplicateAnswers(answers, []string{"203.0.113.42 and 42"})
+	if len(result) != 2 {
+		t.Fatalf("expected 2 answers preserved, got %d", len(result))
+	}
+}
+
+func BenchmarkDeduplicateAnswers(b *testing.B) {
+	wikiSummary := "Apple Inc. is an American multinational technology company headquartered in Cupertino, California."
+	infoboxContents := []string{
+		wikiSummary,
+		"Go is a statically typed, compiled high-level programming language designed at Google.",
+	}
+
+	cases := []struct {
+		name    string
+		answers []answer.Answer
+	}{
+		{
+			name: "non_ddg_fast_path",
+			answers: []answer.Answer{
+				{Answer: "203.0.113.42", Engine: "ip"},
+				{Answer: "42", Engine: "calculator"},
+				{Answer: "22 C, sunny", Engine: "weather"},
+			},
+		},
+		{
+			name: "ddg_duplicate",
+			answers: []answer.Answer{
+				{Answer: wikiSummary, Engine: "duckduckgo"},
+				{Answer: "203.0.113.42", Engine: "ip"},
+			},
+		},
+		{
+			name: "ddg_no_match",
+			answers: []answer.Answer{
+				{Answer: "Completely unrelated answer text", Engine: "duckduckgo"},
+				{Answer: "203.0.113.42", Engine: "ip"},
+			},
+		},
+		{
+			name: "empty_answer_filtered",
+			answers: []answer.Answer{
+				{Answer: "", Engine: "ip"},
+				{Answer: "203.0.113.42", Engine: "ip"},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+
+			for b.Loop() {
+				_ = answer.DeduplicateAnswers(tc.answers, infoboxContents)
+			}
+		})
+	}
+}
