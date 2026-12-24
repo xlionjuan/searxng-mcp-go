@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -336,6 +337,60 @@ func TestNewSearchToolHandler(t *testing.T) {
 		assertIsError(t, result)
 		tc := assertTextContent(t, result)
 		assertContains(t, tc.Text, "Search error: searxng error (status 500) - content-type text/plain: boom")
+	})
+
+	t.Run("returns static HTMLResponseError message", func(t *testing.T) {
+		t.Parallel()
+
+		const wantMsg = "Search error: searxng returned html instead of json - json output may not be enabled on the server"
+
+		tests := []struct {
+			name string
+			err  error
+		}{
+			{
+				name: "direct HTMLResponseError",
+				err: &searxng.HTMLResponseError{
+					Body: "<html><title>SECRET_TOKEN</title></html>",
+				},
+			},
+			{
+				name: "wrapped HTMLResponseError",
+				err: fmt.Errorf(
+					"fetch failed: %w",
+					&searxng.HTMLResponseError{
+						Body:          "<html><body>secret query</body></html>",
+						UnderlyingErr: errMockSearcherBoom,
+					},
+				),
+			},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+
+				handler := NewSearchToolHandler(&mockSearcher{
+					searchFunc: func(_ context.Context, _ *searxng.SearchArgs) (*searxng.SearchResponse, error) {
+						return nil, tt.err
+					},
+				})
+
+				result := callToolHandler(t, handler, searxng.SearchArgs{Query: "test"})
+				assertIsError(t, result)
+				tc := assertTextContent(t, result)
+
+				if tc.Text != wantMsg {
+					t.Fatalf("error text = %q, want %q", tc.Text, wantMsg)
+				}
+
+				for _, forbidden := range []string{"SECRET_TOKEN", "secret query", "<html>", "boom"} {
+					if strings.Contains(tc.Text, forbidden) {
+						t.Fatalf("error text %q must not leak %q", tc.Text, forbidden)
+					}
+				}
+			})
+		}
 	})
 
 	t.Run("returns generic message for non-SearXNGError", func(t *testing.T) {

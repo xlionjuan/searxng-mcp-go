@@ -277,7 +277,7 @@ an empty CSV item, a name longer than 50 runes, a slash, or an ASCII control
 character. Name-specific errors include `category` or `engine` and quote the
 rejected item when it is safe to display.
 
-Search error examples — the response format depends on whether the error is a `SearXNGError` (includes status code, content type, and underlying cause) or another error type:
+Search error examples — the response format depends on whether the error is a `SearXNGError` (includes status code, content type, and underlying cause), an `HTMLResponseError` (static message without body or query details), or another error type:
 
 | Error Condition | Response Format (as received by MCP client) |
 |-----------------|---------------------------------------------|
@@ -288,7 +288,7 @@ Search error examples — the response format depends on whether the error is a 
 | GET fallback receives an HTTP error response (e.g., `403`, `405`, `500`) | The GET response passes through normal HTTP status handling and retry classification, so MCP returns the GET response's `SearXNGError` rather than the original POST `405`/`501` error (e.g., `Search error: searxng error (status 403) - content-type <type>: forbidden: access denied`; `content-type <type>` is omitted when the GET response has no `Content-Type` header; full error logged server-side) |
 | Empty results after exhausting retries | `Search error: searxng error (status 0): failed to execute search request: search returned empty results after all retries` |
 | Invalid JSON from SearXNG | `Search error: searxng error (status <N>) - content-type <type>: <error description>` (full error logged server-side) |
-| HTML response (JSON disabled) | `Search error: request failed` (full error logged server-side) |
+| HTML response (JSON disabled) | `Search error: searxng returned html instead of json - json output may not be enabled on the server` (full error logged server-side) |
 | Other unexpected errors | `Search error: request failed` (full error logged server-side) |
 
 HTTP errors preserve useful URL path diagnostics, but query parameters from

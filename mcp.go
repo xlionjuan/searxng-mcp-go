@@ -437,6 +437,10 @@ func searchAndBuildResult(ctx context.Context, s searcher, args *searxng.SearchA
 			return mcpErrorResult("Search error: " + searxngErr.Error()), nil, nil
 		}
 
+		if htmlErr, ok := errors.AsType[*searxng.HTMLResponseError](err); ok {
+			return mcpErrorResult("Search error: " + htmlErr.Error()), nil, nil
+		}
+
 		return mcpErrorResult("Search error: request failed"), nil, nil
 	}
 
