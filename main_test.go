@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -1451,10 +1452,31 @@ func TestGetConfig_ExplicitFlagsIgnoreOverriddenEnv(t *testing.T) {
 			wantWarnSubstr: "SEARXNG_TIMEOUT",
 			wantTimeout:    searxng.DefaultTimeout,
 		},
+		{
+			name:           "unrelated timeout flag does not suppress invalid max retries env",
+			env:            map[string]string{"SEARXNG_MAX_RETRIES": "-1"},
+			args:           []string{"--searxng-url", "https://flag.example.com", "--timeout", "5s", "query"},
+			wantErrContain: "invalid SEARXNG_MAX_RETRIES value",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			for _, key := range []string{
+				"SEARXNG_TIMEOUT",
+				"SEARXNG_MAX_RETRIES",
+				"SEARXNG_ALLOW_GET_FALLBACK",
+			} {
+				// Register automatic restoration with t.Setenv before unsetting
+				// so os.LookupEnv returns false regardless of host environment.
+				t.Setenv(key, "")
+
+				err := os.Unsetenv(key)
+				if err != nil {
+					t.Fatalf("os.Unsetenv(%q) error = %v", key, err)
+				}
+			}
+
 			for k, v := range tt.env {
 				t.Setenv(k, v)
 			}
@@ -1511,9 +1533,15 @@ func captureTestSlog(t *testing.T) *bytes.Buffer {
 	var logBuf bytes.Buffer
 
 	prevLogger := slog.Default()
+	prevLogWriter := log.Writer()
+	prevLogFlags := log.Flags()
 
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, nil)))
-	t.Cleanup(func() { slog.SetDefault(prevLogger) })
+	t.Cleanup(func() {
+		slog.SetDefault(prevLogger)
+		log.SetOutput(prevLogWriter)
+		log.SetFlags(prevLogFlags)
+	})
 
 	return &logBuf
 }

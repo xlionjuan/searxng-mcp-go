@@ -644,3 +644,35 @@ func TestMCP_DebugGatesUnresponsiveEngines(t *testing.T) {
 		}
 	})
 }
+
+func TestNewSearchToolHandler_HTMLResponseEndToEnd(t *testing.T) {
+	t.Parallel()
+
+	const wantMsg = "Search error: searxng returned html instead of json - json output may not be enabled on the server"
+
+	searcher, cleanup := newTestSearcher(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+
+		_, err := w.Write([]byte("<html><body>SECRET_TOKEN</body></html>"))
+		if err != nil {
+			t.Errorf("failed to write HTML response: %v", err)
+		}
+	})
+	defer cleanup()
+
+	handler := NewSearchToolHandler(searcher)
+	result := callToolHandler(t, handler, searxng.SearchArgs{Query: "test"})
+	assertIsError(t, result)
+	tc := assertTextContent(t, result)
+
+	if tc.Text != wantMsg {
+		t.Fatalf("error text = %q, want %q", tc.Text, wantMsg)
+	}
+
+	for _, forbidden := range []string{"SECRET_TOKEN", "<html>"} {
+		if strings.Contains(tc.Text, forbidden) {
+			t.Fatalf("error text %q must not leak %q", tc.Text, forbidden)
+		}
+	}
+}
