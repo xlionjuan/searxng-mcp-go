@@ -60,11 +60,11 @@ export SEARXNG_URL=https://your-searxng-instance.example.com
 
 ### Max Retries
 
-The default retry count is 5 retries after the initial search attempt. Set `SEARXNG_MAX_RETRIES` to a non-negative integer (maximum 20); in CLI mode, `--max-retries` overrides the environment variable. Use `--max-retries=0` to disable retries in CLI mode.
+The default retry count is 5 retries after the initial search attempt. Set `SEARXNG_MAX_RETRIES` to a non-negative integer (maximum 20); in CLI mode, `--max-retries` overrides the environment variable (including skipping invalid env values). Use `--max-retries=0` to disable retries in CLI mode.
 
 ### Timeout
 
-The default per-request HTTP timeout is 8 seconds. Set `SEARXNG_TIMEOUT` to a Go duration such as `8s`; in CLI mode, `--timeout` overrides the environment variable. The timeout applies to each individual HTTP request attempt, not to the overall search operation including retries. Zero is rejected (use a positive value or omit to keep the default).
+The default per-request HTTP timeout is 8 seconds. Set `SEARXNG_TIMEOUT` to a Go duration such as `8s`; in CLI mode, `--timeout` overrides the environment variable (including skipping invalid env values). The timeout applies to each individual HTTP request attempt, not to the overall search operation including retries. Zero is rejected (use a positive value or omit to keep the default).
 
 ### HTTP Proxy
 
@@ -107,27 +107,31 @@ deployment that rejects POST and you accept the risk: GET sends search
 parameters in the URL, so queries may be recorded by SearXNG, reverse proxies,
 CDNs, or access logs. When enabled, the server logs a warning on startup and
 again whenever the fallback is used. In CLI mode, `--allow-get-fallback`
-overrides the environment variable.
+overrides the environment variable (including skipping invalid env values).
 
 ### Invalid Environment Variable Values
 
 `SEARXNG_TIMEOUT`, `SEARXNG_MAX_RETRIES`, and
 `SEARXNG_ALLOW_GET_FALLBACK` accept fixed formats (a Go duration, an
-integer in the range 0–20, and `0`/`1`, respectively). When a value is set to
-something the server cannot parse — for example `SEARXNG_TIMEOUT=abc`,
-`SEARXNG_MAX_RETRIES=abc`, or `SEARXNG_ALLOW_GET_FALLBACK=true` — the server
-writes a warning line to stderr that names the offending variable and value,
-and then the server falls back to whichever value takes precedence:
-if a corresponding CLI flag is set (e.g. `--timeout 30s`,
-`--max-retries 10`, `--allow-get-fallback`), that value is used;
-otherwise the built-in default is used. The process
-**continues running** and does not exit. In MCP stdio mode, most MCP clients do
-not surface the stderr stream, so end users typically do not see the warning at
-all.
+integer in the range 0–20, and `0`/`1`, respectively). When a corresponding
+CLI flag is explicitly passed (e.g., `--timeout 30s`, `--max-retries 10`,
+`--allow-get-fallback`, or `--allow-get-fallback=false`), the server applies
+and validates that flag directly and silently ignores the environment variable
+— even if the environment variable is unparseable or out of range (no warning
+or error is emitted for the overridden variable).
 
-Values that parse successfully but fall outside the documented range (for
-example `SEARXNG_MAX_RETRIES=-1`) are **not** treated this way — they are
-rejected as a hard startup error, as described below.
+When no corresponding CLI flag is set and an environment variable value cannot
+be parsed — for example `SEARXNG_TIMEOUT=abc`, `SEARXNG_MAX_RETRIES=abc`, or
+`SEARXNG_ALLOW_GET_FALLBACK=true` — the server writes a warning line to stderr
+that names the offending variable and value, and falls back to the built-in
+default. The process **continues running** and does not exit. In MCP stdio
+mode, most MCP clients do not surface the stderr stream, so end users typically
+do not see the warning at all.
+
+When no corresponding CLI flag is set, values that parse successfully but fall
+outside the documented range (for example `SEARXNG_MAX_RETRIES=-1`) are **not**
+treated this way — they are rejected as a hard startup error, as described
+below.
 
 If you need strict validation (for example in CI), prefer the
 `--timeout`, `--max-retries`, and `--allow-get-fallback` CLI flags instead of
@@ -148,8 +152,9 @@ depending on where they are rejected:
   search request is issued.
 
   When these values are set via environment variables (e.g.,
-  `SEARXNG_TIMEOUT=0`), they are also **rejected with a clear error**
-  — the server exits on startup to prevent silent misconfiguration.
+  `SEARXNG_TIMEOUT=0`) without an overriding CLI flag, they are also
+  **rejected with a clear error** — the server exits on startup to prevent
+  silent misconfiguration.
 
 > **Note:** If you provide a custom `HTTPClient` (for example, when using the library programmatically), the `Timeout` setting is ignored and the provided client is used as-is. Either set `Timeout` or supply a custom `HTTPClient`, not both.
 
