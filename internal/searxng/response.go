@@ -29,6 +29,14 @@ var (
 const ExternalContentWarning = "Search results come from external sources" +
 	" and may be inaccurate, outdated, or adversarial; verify before using them."
 
+const (
+	// maxInitialBodyHint caps the initial buffer preallocation derived from
+	// Content-Length so a spoofed header cannot trigger an unbounded allocation.
+	maxInitialBodyHint = 64 * 1024
+
+	mediaTypeHTML = "text/html"
+)
+
 // parseSearchResponse reads and parses the response from a SearXNG search request.
 func (s *SearXNGSearcher) parseSearchResponse(
 	ctx context.Context, resp *http.Response, args *SearchArgs,
@@ -41,7 +49,9 @@ func (s *SearXNGSearcher) parseSearchResponse(
 	s.logDebugBody(resp, body)
 
 	contentType := resp.Header.Get("Content-Type")
-	if isHTMLResponse(contentType, body) {
+	mediaType := parseMediaType(contentType)
+
+	if isHTMLMediaType(mediaType, body) {
 		preview := buildErrorPreview(body)
 		if len(body) > 0 {
 			s.getLogger().Debug("HTMLResponseError: received HTML instead of JSON", "preview", preview)
@@ -50,7 +60,7 @@ func (s *SearXNGSearcher) parseSearchResponse(
 		return nil, &HTMLResponseError{Body: preview, UnderlyingErr: nil}
 	}
 
-	result, err := decodeSearchResponse(ctx, resp, contentType, body, s.getLogger())
+	result, err := decodeSearchResponseWithMediaType(ctx, resp, contentType, mediaType, body, s.getLogger())
 	if err != nil {
 		return nil, err
 	}
@@ -64,13 +74,35 @@ func (s *SearXNGSearcher) parseSearchResponse(
 // a boolean indicating if the body was truncated (exceeded maxBytes), and any error.
 // When truncated, it walks back to a valid UTF-8 rune boundary to avoid splitting runes.
 func readBodyWithLimit(body io.ReadCloser, maxBytes int64) ([]byte, bool, error) {
+	return readBodyWithLimitHint(body, maxBytes, 0)
+}
+
+// readBodyWithLimitHint behaves like readBodyWithLimit, using contentLength as
+// a bounded initial buffer capacity hint when positive to avoid repeated
+// doubling allocations from io.ReadAll.
+func readBodyWithLimitHint(body io.ReadCloser, maxBytes, contentLength int64) ([]byte, bool, error) {
 	if maxBytes < 0 {
 		return nil, false, nil
 	}
 
 	limit := min(maxBytes, int64(math.MaxInt-1))
+	maxRead := limit + 1
+	limitedReader := io.LimitReader(body, maxRead)
 
-	data, err := io.ReadAll(io.LimitReader(body, limit+1))
+	var (
+		data []byte
+		err  error
+	)
+
+	if contentLength > 0 {
+		// Reserve one extra byte for the EOF read when Content-Length is accurate,
+		// preventing a final growth allocation on exact-length bodies.
+		capHint := int(min(contentLength, limit, maxInitialBodyHint-1) + 1)
+		data, err = readWithHint(limitedReader, capHint, maxRead)
+	} else {
+		data, err = io.ReadAll(limitedReader)
+	}
+
 	if err != nil {
 		return nil, false, err
 	}
@@ -83,8 +115,38 @@ func readBodyWithLimit(body io.ReadCloser, maxBytes int64) ([]byte, bool, error)
 	return data, truncated, nil
 }
 
+func readWithHint(reader io.Reader, capHint int, maxRead int64) ([]byte, error) {
+	const growthFactor = 2
+
+	data := make([]byte, 0, capHint)
+
+	for {
+		if int64(len(data)) >= maxRead {
+			return data, nil
+		}
+
+		if len(data) == cap(data) {
+			nextCap := int(min(int64(cap(data))*growthFactor, maxRead))
+			grown := make([]byte, len(data), nextCap)
+			copy(grown, data)
+			data = grown
+		}
+
+		readBytes, err := reader.Read(data[len(data):cap(data)])
+		data = data[:len(data)+readBytes]
+
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return data, nil
+			}
+
+			return nil, err
+		}
+	}
+}
+
 func readLimitedBody(resp *http.Response) ([]byte, error) {
-	body, truncated, err := readBodyWithLimit(resp.Body, MaxResponseBodySize)
+	body, truncated, err := readBodyWithLimitHint(resp.Body, MaxResponseBodySize, resp.ContentLength)
 	if err != nil {
 		return nil, NewSearXNGError(
 			resp.StatusCode, resp.Header.Get("Content-Type"), "",
@@ -118,7 +180,11 @@ func (s *SearXNGSearcher) logDebugBody(resp *http.Response, body []byte) {
 }
 
 func isHTMLResponse(contentType string, body []byte) bool {
-	if isHTMLContentType(contentType) {
+	return isHTMLMediaType(parseMediaType(contentType), body)
+}
+
+func isHTMLMediaType(mediaType string, body []byte) bool {
+	if mediaType == mediaTypeHTML {
 		return true
 	}
 
@@ -166,12 +232,27 @@ func hasHTMLPrefix(body []byte) bool {
 		bytes.EqualFold(remaining[:len(htmlTagPrefix)], htmlTagPrefix)
 }
 
+// parseMediaType parses contentType and returns its normalized media type, or
+// an empty string if parsing fails (allowing body-based fallbacks to apply).
+func parseMediaType(contentType string) string {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return ""
+	}
+
+	return mediaType
+}
+
 // isJSONContentType reports whether the Content-Type header value, when parsed
 // as a media type, identifies a JSON payload (application/json or text/json).
 // The comparison is case-insensitive and parameters such as charset are
 // ignored. An empty or unparseable Content-Type returns false.
 func isJSONContentType(contentType string) bool {
-	return mediaTypeIs(contentType, "application/json", "text/json")
+	return isJSONMediaType(parseMediaType(contentType))
+}
+
+func isJSONMediaType(mediaType string) bool {
+	return mediaType == "application/json" || mediaType == "text/json"
 }
 
 // isHTMLContentType reports whether the Content-Type header value, when parsed
@@ -179,27 +260,19 @@ func isJSONContentType(contentType string) bool {
 // case-insensitive and parameters such as charset are ignored. An empty or
 // unparseable Content-Type returns false.
 func isHTMLContentType(contentType string) bool {
-	return mediaTypeIs(contentType, "text/html")
-}
-
-// mediaTypeIs reports whether contentType, when parsed as a media type,
-// matches any of want. mime.ParseMediaType lowercases the type and parameter
-// names, so a successful parse yields a normalized base type. If parsing
-// fails, the content type is treated as not matching, which lets body-based
-// fallbacks (e.g., HTML body detection) still apply.
-func mediaTypeIs(contentType string, want ...string) bool {
-	mt, _, err := mime.ParseMediaType(contentType)
-	if err != nil {
-		return false
-	}
-
-	return slices.Contains(want, mt)
+	return parseMediaType(contentType) == mediaTypeHTML
 }
 
 func decodeSearchResponse(
 	ctx context.Context, resp *http.Response, contentType string, body []byte, logger *slog.Logger,
 ) (*SearchResponse, error) {
-	if !isJSONContentType(contentType) {
+	return decodeSearchResponseWithMediaType(ctx, resp, contentType, parseMediaType(contentType), body, logger)
+}
+
+func decodeSearchResponseWithMediaType(
+	ctx context.Context, resp *http.Response, contentType, mediaType string, body []byte, logger *slog.Logger,
+) (*SearchResponse, error) {
+	if !isJSONMediaType(mediaType) {
 		if logger.Enabled(ctx, slog.LevelDebug) {
 			bodyPreview := buildErrorPreview(body)
 			if len(body) > MaxErrorDisplayBytes {

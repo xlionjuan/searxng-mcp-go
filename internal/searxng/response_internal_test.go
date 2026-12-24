@@ -147,6 +147,112 @@ func TestReadLimitedBody(t *testing.T) {
 	})
 }
 
+func TestReadLimitedBodyContentLengthHints(t *testing.T) {
+	t.Parallel()
+
+	t.Run("spoofed huge Content-Length is safely capped", func(t *testing.T) {
+		t.Parallel()
+
+		resp := &http.Response{
+			StatusCode:    http.StatusOK,
+			ContentLength: 1 << 40, // 1 TiB spoofed header
+			Header:        http.Header{"Content-Type": []string{"application/json"}},
+			Body:          io.NopCloser(strings.NewReader(`{"ok":true}`)),
+		}
+
+		data, err := readLimitedBody(resp)
+		if err != nil {
+			t.Fatalf("readLimitedBody() error = %v", err)
+		}
+
+		if string(data) != `{"ok":true}` {
+			t.Fatalf("data = %q, want %q", data, `{"ok":true}`)
+		}
+	})
+
+	t.Run("underreported Content-Length grows cleanly", func(t *testing.T) {
+		t.Parallel()
+
+		payload := strings.Repeat("a", 500)
+		resp := &http.Response{
+			StatusCode:    http.StatusOK,
+			ContentLength: 10,
+			Header:        http.Header{"Content-Type": []string{"application/json"}},
+			Body:          io.NopCloser(strings.NewReader(payload)),
+		}
+
+		data, err := readLimitedBody(resp)
+		if err != nil {
+			t.Fatalf("readLimitedBody() error = %v", err)
+		}
+
+		if string(data) != payload {
+			t.Fatalf("len(data) = %d, want %d", len(data), len(payload))
+		}
+	})
+
+	t.Run("body larger than maxInitialBodyHint grows and preserves content", func(t *testing.T) {
+		t.Parallel()
+
+		payload := strings.Repeat("z", maxInitialBodyHint+4096)
+		resp := &http.Response{
+			StatusCode:    http.StatusOK,
+			ContentLength: int64(len(payload)),
+			Header:        http.Header{"Content-Type": []string{"application/json"}},
+			Body:          io.NopCloser(strings.NewReader(payload)),
+		}
+
+		data, err := readLimitedBody(resp)
+		if err != nil {
+			t.Fatalf("readLimitedBody() error = %v", err)
+		}
+
+		if string(data) != payload {
+			t.Fatalf("len(data) = %d, want %d", len(data), len(payload))
+		}
+	})
+}
+
+func TestReadBodyWithLimitHintBoundaries(t *testing.T) {
+	t.Parallel()
+
+	t.Run("hinted read truncates at exact maxBytes boundary", func(t *testing.T) {
+		t.Parallel()
+
+		data, truncated, err := readBodyWithLimitHint(io.NopCloser(strings.NewReader("ab")), 0, 2)
+		if err != nil {
+			t.Fatalf("readBodyWithLimitHint() error = %v", err)
+		}
+
+		if !truncated {
+			t.Fatal("readBodyWithLimitHint() truncated = false, want true")
+		}
+
+		if len(data) != 0 {
+			t.Fatalf("len(data) = %d, want 0", len(data))
+		}
+	})
+
+	t.Run("hinted read with MaxInt64 Content-Length does not overflow", func(t *testing.T) {
+		t.Parallel()
+
+		const maxInt64 = int64(^uint64(0) >> 1)
+
+		data, truncated, err := readBodyWithLimitHint(io.NopCloser(strings.NewReader("ok")), 10, maxInt64)
+		if err != nil {
+			t.Fatalf("readBodyWithLimitHint() error = %v", err)
+		}
+
+		if truncated {
+			t.Fatal("readBodyWithLimitHint() truncated = true, want false")
+		}
+
+		if string(data) != "ok" {
+			t.Fatalf("data = %q, want %q", data, "ok")
+		}
+	})
+}
+
 // --- isHTMLResponse tests ---
 
 func TestIsHTMLResponse(t *testing.T) {

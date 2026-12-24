@@ -1,8 +1,11 @@
 package searxng
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"testing"
 
@@ -310,6 +313,93 @@ func BenchmarkBuildSearchRequest(b *testing.B) {
 				_, _, reqErr := s.buildSearchRequest(ctx, tc.args)
 				if reqErr != nil {
 					b.Fatal(reqErr)
+				}
+			}
+		})
+	}
+}
+
+// ============================================================================
+// Response Reading & Parsing Benchmarks
+// ============================================================================
+
+func BenchmarkReadLimitedBody(b *testing.B) {
+	testhelper.RequireSearchResponseFixture(b, "../../testdata/large_response_10.json", 10, true)
+
+	payload := testhelper.ReadFixture(b, "../../testdata/large_response_10.json")
+
+	cases := []struct {
+		name          string
+		contentLength int64
+	}{
+		{name: "known_content_length", contentLength: int64(len(payload))},
+		{name: "unknown_content_length", contentLength: -1},
+	}
+
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			var reader bytes.Reader
+
+			resp := &http.Response{
+				StatusCode:    http.StatusOK,
+				ContentLength: tc.contentLength,
+				Header:        http.Header{"Content-Type": []string{"application/json; charset=utf-8"}},
+			}
+
+			b.ReportAllocs()
+			b.SetBytes(int64(len(payload)))
+
+			for b.Loop() {
+				reader.Reset(payload)
+				resp.Body = io.NopCloser(&reader)
+
+				_, err := readLimitedBody(resp)
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkParseSearchResponse(b *testing.B) {
+	cases := []struct {
+		name      string
+		fixture   string
+		wantCount int
+		allowMore bool
+	}{
+		{name: "sample_10", fixture: "../../testdata/sample_response.json", wantCount: 10, allowMore: false},
+		{name: "large_100", fixture: "../../testdata/large_response_100.json", wantCount: 100, allowMore: true},
+	}
+
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			testhelper.RequireSearchResponseFixture(b, tc.fixture, tc.wantCount, tc.allowMore)
+
+			payload := testhelper.ReadFixture(b, tc.fixture)
+			s := &SearXNGSearcher{debug: false}
+			ctx := b.Context()
+			args := &SearchArgs{}
+
+			var reader bytes.Reader
+
+			resp := &http.Response{
+				StatusCode:    http.StatusOK,
+				ContentLength: int64(len(payload)),
+				Header:        http.Header{"Content-Type": []string{"application/json; charset=utf-8"}},
+			}
+
+			b.ReportAllocs()
+			b.SetBytes(int64(len(payload)))
+
+			for b.Loop() {
+				reader.Reset(payload)
+				resp.Body = io.NopCloser(&reader)
+
+				_, err := s.parseSearchResponse(ctx, resp, args)
+				if err != nil {
+					b.Fatal(err)
 				}
 			}
 		})
