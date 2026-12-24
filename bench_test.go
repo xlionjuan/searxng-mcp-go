@@ -190,3 +190,47 @@ func BenchmarkFormatResultsWithEntities(b *testing.B) {
 		_ = formatResults(resp)
 	}
 }
+
+func makeDirtyResults(n int) *searxng.SearchResponse {
+	results := make([]searxng.SearchResult, n)
+	for i := range n {
+		results[i] = searxng.SearchResult{
+			Title:   fmt.Sprintf("\x1b[31mResult %d\x1b[0m \x85title", i),
+			URL:     fmt.Sprintf("https://example.com/dirty/%d\x07", i),
+			Content: "Prefix \x1b]52;c;ZXZpbA==\x07 middle \u009b32mgreen\x1b[0m suffix \x7fend.",
+			Engine:  "google\x1b[1m",
+		}
+	}
+
+	return &searxng.SearchResponse{
+		Query:           "dirty \x1b[33mquery\x1b[0m",
+		NumberOfResults: n,
+		Answers: []searxng.Answer{
+			{Answer: "Answer \x1b[36mcyan\x1b[0m", Engine: "wiki\x00"},
+		},
+		Infoboxes: []searxng.Infobox{
+			{
+				Infobox: "Info\x1b[35mbox\x1b[0m",
+				Content: "Content with \x0b vertical tab and \u0080 C1 control.",
+				Attributes: []searxng.InfoboxAttribute{
+					{Label: "Key\x1b[2m", Value: "Val\x1b[0m"},
+				},
+				URLs: []searxng.InfoboxURL{
+					{Title: "Link\x08", URL: "https://example.com/\x1b[4m"},
+				},
+			},
+		},
+		Suggestions: []string{"sug\x1b[31m1", "clean suggestion"},
+		Results:     results,
+	}
+}
+
+func BenchmarkFormatResultsDirty(b *testing.B) {
+	resp := makeDirtyResults(20)
+
+	b.ReportAllocs()
+
+	for b.Loop() {
+		_ = formatResults(resp)
+	}
+}

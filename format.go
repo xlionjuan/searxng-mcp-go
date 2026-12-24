@@ -59,6 +59,26 @@ func sanitizeTerminalControl(str string) string {
 	var buf strings.Builder
 
 	buf.Grow(len(str) + rewriteReserve)
+	writeSanitizedFrom(&buf, str, firstUnsafe)
+
+	return buf.String()
+}
+
+// writeSanitized writes str to buf while escaping unsafe terminal control
+// bytes and C1 codepoints as lowercase "\xNN" sequences, streaming directly
+// into buf without allocating a temporary builder.
+func writeSanitized(buf *strings.Builder, str string) {
+	firstUnsafe := firstUnsafeControlIndex(str)
+	if firstUnsafe < 0 {
+		buf.WriteString(str)
+
+		return
+	}
+
+	writeSanitizedFrom(buf, str, firstUnsafe)
+}
+
+func writeSanitizedFrom(buf *strings.Builder, str string, firstUnsafe int) {
 	buf.WriteString(str[:firstUnsafe])
 
 	cleanStart := firstUnsafe
@@ -68,7 +88,7 @@ func sanitizeTerminalControl(str string) string {
 		if ch < utf8.RuneSelf {
 			if isUnsafeASCIIControl(ch) {
 				buf.WriteString(str[cleanStart:idx])
-				writeHexEscape(&buf, ch)
+				writeHexEscape(buf, ch)
 
 				cleanStart = idx + 1
 			}
@@ -83,13 +103,13 @@ func sanitizeTerminalControl(str string) string {
 		switch {
 		case rn == utf8.RuneError && size == 1:
 			buf.WriteString(str[cleanStart:idx])
-			writeHexEscape(&buf, ch)
+			writeHexEscape(buf, ch)
 
 			cleanStart = idx + 1
 			idx++
 		case rn >= 0x80 && rn <= 0x9F:
 			buf.WriteString(str[cleanStart:idx])
-			writeHexEscape(&buf, byte(rn))
+			writeHexEscape(buf, byte(rn))
 
 			idx += size
 			cleanStart = idx
@@ -101,8 +121,19 @@ func sanitizeTerminalControl(str string) string {
 	if cleanStart < len(str) {
 		buf.WriteString(str[cleanStart:])
 	}
+}
 
-	return buf.String()
+// writeInt formats val in base 10 directly into buf using a stack buffer,
+// avoiding the string allocation from strconv.Itoa for values >= 100.
+func writeInt(buf *strings.Builder, val int) {
+	const (
+		intBufCapacity = 20
+		decimalBase    = 10
+	)
+
+	var numBuf [intBufCapacity]byte
+
+	buf.Write(strconv.AppendInt(numBuf[:0], int64(val), decimalBase))
 }
 
 // firstUnsafeControlIndex returns the byte offset of the first byte or
@@ -146,16 +177,18 @@ func writeAnswers(buf *strings.Builder, answers []searxng.Answer) {
 
 	buf.WriteString("=== Answers ===\n\n")
 
-	for i, ans := range answers {
+	for idx := range answers {
+		ans := &answers[idx]
+
 		buf.WriteByte('[')
-		buf.WriteString(strconv.Itoa(i + 1))
+		writeInt(buf, idx+1)
 		buf.WriteString("] ")
-		buf.WriteString(sanitizeTerminalControl(ans.Answer))
+		writeSanitized(buf, ans.Answer)
 		buf.WriteByte('\n')
 
 		if ans.Engine != "" {
 			buf.WriteString("    Engine: ")
-			buf.WriteString(sanitizeTerminalControl(ans.Engine))
+			writeSanitized(buf, ans.Engine)
 			buf.WriteByte('\n')
 		}
 	}
@@ -171,31 +204,34 @@ func writeInfoboxes(buf *strings.Builder, infoboxes []searxng.Infobox) {
 
 	buf.WriteString("=== Infoboxes ===\n\n")
 
-	for idx, ib := range infoboxes {
+	for idx := range infoboxes {
+		ib := &infoboxes[idx]
+
 		buf.WriteByte('[')
-		buf.WriteString(strconv.Itoa(idx + 1))
+		writeInt(buf, idx+1)
 		buf.WriteString("] ")
-		buf.WriteString(sanitizeTerminalControl(searxng.UnescapeIfNeeded(ib.Infobox)))
+		writeSanitized(buf, searxng.UnescapeIfNeeded(ib.Infobox))
 		buf.WriteByte('\n')
 
 		if ib.Content != "" {
 			content := searxng.UnescapeIfNeeded(ib.Content)
 			content = searxng.TruncateRunes(content, searxng.MaxContentRunes)
-			content = sanitizeTerminalControl(content)
 
 			buf.WriteString("    ")
-			buf.WriteString(content)
+			writeSanitized(buf, content)
 			buf.WriteByte('\n')
 		}
 
 		if len(ib.Attributes) > 0 {
 			buf.WriteString("    Attributes:\n")
 
-			for _, attr := range ib.Attributes {
+			for attrIdx := range ib.Attributes {
+				attr := &ib.Attributes[attrIdx]
+
 				buf.WriteString("      - ")
-				buf.WriteString(sanitizeTerminalControl(attr.Label))
+				writeSanitized(buf, attr.Label)
 				buf.WriteString(": ")
-				buf.WriteString(sanitizeTerminalControl(attr.Value))
+				writeSanitized(buf, attr.Value)
 				buf.WriteByte('\n')
 			}
 		}
@@ -203,11 +239,13 @@ func writeInfoboxes(buf *strings.Builder, infoboxes []searxng.Infobox) {
 		if len(ib.URLs) > 0 {
 			buf.WriteString("    URLs:\n")
 
-			for _, u := range ib.URLs {
+			for urlIdx := range ib.URLs {
+				link := &ib.URLs[urlIdx]
+
 				buf.WriteString("      - ")
-				buf.WriteString(sanitizeTerminalControl(u.Title))
+				writeSanitized(buf, link.Title)
 				buf.WriteString(": ")
-				buf.WriteString(sanitizeTerminalControl(u.URL))
+				writeSanitized(buf, link.URL)
 				buf.WriteByte('\n')
 			}
 		}
@@ -230,41 +268,40 @@ func writeSuggestions(buf *strings.Builder, suggestions []string) {
 
 	for _, sug := range suggestions {
 		buf.WriteString("  - ")
-		buf.WriteString(sanitizeTerminalControl(sug))
+		writeSanitized(buf, sug)
 		buf.WriteByte('\n')
 	}
 }
 
 // writeSingleResult writes a single search result entry to buf.
-func writeSingleResult(buf *strings.Builder, idx int, res searxng.SearchResult) {
+func writeSingleResult(buf *strings.Builder, idx int, res *searxng.SearchResult) {
 	title := searxng.UnescapeIfNeeded(res.Title)
 
-	buf.WriteString(strconv.Itoa(idx))
+	writeInt(buf, idx)
 	buf.WriteString(". ")
-	buf.WriteString(sanitizeTerminalControl(title))
+	writeSanitized(buf, title)
 	buf.WriteByte('\n')
 	buf.WriteString("   URL: ")
-	buf.WriteString(sanitizeTerminalControl(res.URL))
+	writeSanitized(buf, res.URL)
 	buf.WriteByte('\n')
 
 	if res.Content != "" {
 		content := searxng.UnescapeIfNeeded(res.Content)
 		content = searxng.TruncateRunes(content, searxng.MaxContentRunes)
-		content = sanitizeTerminalControl(content)
 
 		buf.WriteString("   Summary: ")
-		buf.WriteString(content)
+		writeSanitized(buf, content)
 		buf.WriteByte('\n')
 	}
 
 	if res.PublishedDate != nil && *res.PublishedDate != "" {
 		buf.WriteString("   Published date: ")
-		buf.WriteString(sanitizeTerminalControl(*res.PublishedDate))
+		writeSanitized(buf, *res.PublishedDate)
 		buf.WriteByte('\n')
 	}
 
 	buf.WriteString("   Engine: ")
-	buf.WriteString(sanitizeTerminalControl(res.Engine))
+	writeSanitized(buf, res.Engine)
 	buf.WriteString("\n\n")
 }
 
@@ -287,20 +324,20 @@ func writeResultsSection(buf *strings.Builder, results []searxng.SearchResult, q
 	buf.WriteString("Found ")
 
 	if total != nResults {
-		buf.WriteString(strconv.Itoa(total))
+		writeInt(buf, total)
 		buf.WriteString(" total (showing ")
-		buf.WriteString(strconv.Itoa(nResults))
+		writeInt(buf, nResults)
 		buf.WriteString(") results for '")
 	} else {
-		buf.WriteString(strconv.Itoa(total))
+		writeInt(buf, total)
 		buf.WriteString(" results for '")
 	}
 
-	buf.WriteString(sanitizeTerminalControl(searxng.UnescapeIfNeeded(query)))
+	writeSanitized(buf, searxng.UnescapeIfNeeded(query))
 	buf.WriteString("':\n\n")
 
-	for idx, res := range results {
-		writeSingleResult(buf, idx+1, res)
+	for idx := range results {
+		writeSingleResult(buf, idx+1, &results[idx])
 	}
 }
 
@@ -337,23 +374,28 @@ func estimateFormattedSize(resp *searxng.SearchResponse) int {
 
 	total := len(resultsPrefix) + baseOverhead + len(resp.Query)
 
-	for _, ans := range resp.Answers {
+	for idx := range resp.Answers {
+		ans := &resp.Answers[idx]
 		total += answerItemOverhead + len(ans.Answer) + len(ans.Engine)
 	}
 
-	for _, ib := range resp.Infoboxes {
+	for idx := range resp.Infoboxes {
+		ib := &resp.Infoboxes[idx]
 		total += infoboxItemOverhead + len(ib.Infobox) + min(len(ib.Content), maxEstimatedContentBytes)
 
-		for _, attr := range ib.Attributes {
+		for attrIdx := range ib.Attributes {
+			attr := &ib.Attributes[attrIdx]
 			total += infoboxSubItemOverhead + len(attr.Label) + len(attr.Value)
 		}
 
-		for _, link := range ib.URLs {
+		for urlIdx := range ib.URLs {
+			link := &ib.URLs[urlIdx]
 			total += infoboxSubItemOverhead + len(link.Title) + len(link.URL)
 		}
 	}
 
-	for _, res := range resp.Results {
+	for idx := range resp.Results {
+		res := &resp.Results[idx]
 		total += resultItemOverhead + len(res.Title) + len(res.URL) +
 			min(len(res.Content), maxEstimatedContentBytes) + len(res.Engine)
 
