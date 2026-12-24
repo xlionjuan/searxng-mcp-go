@@ -118,18 +118,22 @@ The server exposes a single **`search`** tool. For full parameter details, respo
 
 **Priority:** CLI flag > environment variable > hardcoded default.
 
-> **Invalid values:** Values that cannot be parsed (e.g., `SEARXNG_TIMEOUT=abc`)
-> produce a warning on stderr and are ignored: if a corresponding CLI flag is
-> set (e.g., `--timeout`, `--max-retries`, `--allow-get-fallback`), that flag
-> value is used; otherwise the built-in default is used. The process continues
-> running. For strict parse-time validation, use the CLI flags (`--timeout`,
-> `--max-retries`, `--allow-get-fallback`), which exit with a non-zero status on
-> invalid input.
+> **Invalid values:** When a corresponding CLI flag is explicitly passed
+> (`--timeout`, `--max-retries`, `--allow-get-fallback`), the server applies
+> and validates that flag directly and silently ignores the corresponding
+> environment variable — even if the environment variable is unparseable or out
+> of range (no warning or error is emitted for the overridden variable).
+>
+> Only when no corresponding CLI flag is set: values that cannot be parsed
+> (e.g., `SEARXNG_TIMEOUT=abc`) produce a warning on stderr and fall back to the
+> built-in default, and the process continues running. For strict parse-time
+> validation, use the CLI flags (`--timeout`, `--max-retries`,
+> `--allow-get-fallback`), which exit with a non-zero status on invalid input.
 >
 > **Semantically invalid values** (e.g., `SEARXNG_TIMEOUT=0`, a negative
 > `SEARXNG_MAX_RETRIES` value, or a value exceeding the allowed maximum) are
-> **rejected with an error** from both env var and CLI flag paths — the process
-> exits on startup to prevent silent misconfiguration.
+> **rejected with an error** when set via CLI flag or via an un-overridden env
+> var — the process exits on startup to prevent silent misconfiguration.
 
 ## Troubleshooting
 

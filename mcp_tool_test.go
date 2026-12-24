@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -336,6 +337,60 @@ func TestNewSearchToolHandler(t *testing.T) {
 		assertIsError(t, result)
 		tc := assertTextContent(t, result)
 		assertContains(t, tc.Text, "Search error: searxng error (status 500) - content-type text/plain: boom")
+	})
+
+	const wantMsg = "Search error: searxng returned html instead of json - json output may not be enabled on the server"
+
+	t.Run("returns static HTMLResponseError message", func(t *testing.T) {
+		t.Parallel()
+
+		wrapped := fmt.Errorf("fetch: %w", &searxng.HTMLResponseError{
+			Body: "<html>secret</html>", UnderlyingErr: errMockSearcherBoom,
+		})
+		for _, tc := range []struct {
+			name string
+			err  error
+		}{
+			{name: "direct", err: &searxng.HTMLResponseError{Body: "<html>SECRET_TOKEN</html>"}},
+			{name: "wrapped", err: wrapped},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				handler := NewSearchToolHandler(&mockSearcher{
+					searchFunc: func(context.Context, *searxng.SearchArgs) (*searxng.SearchResponse, error) {
+						return nil, tc.err
+					},
+				})
+				res := callToolHandler(t, handler, searxng.SearchArgs{Query: "test"})
+				assertIsError(t, res)
+
+				if got := assertTextContent(t, res).Text; got != wantMsg {
+					t.Fatalf("error text = %q, want %q", got, wantMsg)
+				}
+			})
+		}
+	})
+
+	t.Run("returns static message for HTML HTTP response", func(t *testing.T) {
+		t.Parallel()
+
+		searcher, cleanup := newTestSearcher(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+
+			_, err := w.Write([]byte("<html>SECRET_TOKEN</html>"))
+			if err != nil {
+				t.Errorf("write HTML response: %v", err)
+			}
+		})
+		defer cleanup()
+
+		res := callToolHandler(t, NewSearchToolHandler(searcher), searxng.SearchArgs{Query: "test"})
+		assertIsError(t, res)
+
+		if got := assertTextContent(t, res).Text; got != wantMsg {
+			t.Fatalf("error text = %q, want %q", got, wantMsg)
+		}
 	})
 
 	t.Run("returns generic message for non-SearXNGError", func(t *testing.T) {

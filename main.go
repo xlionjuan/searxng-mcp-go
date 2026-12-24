@@ -334,7 +334,18 @@ type configSource[T any] struct {
 }
 
 func (cs configSource[T]) apply(cfg *searxng.Config, flags *CLIFlags) error {
-	// Phase 1: environment variable.
+	// Phase 1: CLI flag override (takes precedence over env var; when explicitly
+	// set, skip reading, warning about, or validating the overridden env var).
+	if ptr := cs.getFlag(flags); ptr != nil {
+		err := cs.setValue(cfg, *ptr)
+		if err != nil {
+			return fmt.Errorf("invalid --%s value: %w", cs.flagName, err)
+		}
+
+		return nil
+	}
+
+	// Phase 2: environment variable fallback.
 	if envStr, ok := os.LookupEnv(cs.envVar); ok {
 		val, err := cs.parseEnv(envStr)
 		if err != nil {
@@ -344,14 +355,6 @@ func (cs configSource[T]) apply(cfg *searxng.Config, flags *CLIFlags) error {
 			if err != nil {
 				return fmt.Errorf("invalid %s value %q: %w", cs.envVar, envStr, err)
 			}
-		}
-	}
-
-	// Phase 2: CLI flag override (takes precedence over env var).
-	if ptr := cs.getFlag(flags); ptr != nil {
-		err := cs.setValue(cfg, *ptr)
-		if err != nil {
-			return fmt.Errorf("invalid --%s value: %w", cs.flagName, err)
 		}
 	}
 
@@ -378,7 +381,7 @@ func boolFromString(s string) (bool, error) {
 }
 
 // configSources is the single loop table for getConfig. Each row wires one
-// configurable setting: env var → parse → apply → flag override.
+// configurable setting: flag override (skipping env) → env var fallback.
 var configSources = []func(*searxng.Config, *CLIFlags) error{
 	configSource[time.Duration]{
 		envVar:   "SEARXNG_TIMEOUT",
@@ -433,7 +436,7 @@ func getConfig(flags *CLIFlags, isCLIMode bool) (*searxng.Config, error) {
 
 	cfg.SearXNGURL = searxngURL
 
-	// Apply the data-driven config sources (env → flag override).
+	// Apply the data-driven config sources (flag override → env fallback).
 	var errs error
 
 	for _, apply := range configSources {

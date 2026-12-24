@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1388,6 +1390,109 @@ func TestGetConfig(t *testing.T) {
 			t.Fatalf("getConfig() error = %q, want mention of negative timeout", err.Error())
 		}
 	})
+}
+
+func TestGetConfig_ExplicitFlagsIgnoreOverriddenEnv(t *testing.T) {
+	tests := []struct {
+		name, envKey, envVal, wantErr string
+		args                          []string
+		want                          any
+		get                           func(*searxng.Config) any
+	}{
+		{
+			name: "timeout overrides env zero", envKey: "SEARXNG_TIMEOUT", envVal: "0",
+			args: []string{"--timeout", "5s"}, want: 5 * time.Second,
+			get: func(c *searxng.Config) any { return c.Timeout },
+		},
+		{
+			name: "timeout overrides unparseable env", envKey: "SEARXNG_TIMEOUT", envVal: "not-a-duration",
+			args: []string{"--timeout", "5s"}, want: 5 * time.Second,
+			get: func(c *searxng.Config) any { return c.Timeout },
+		},
+		{
+			name: "max retries overrides negative env", envKey: "SEARXNG_MAX_RETRIES", envVal: "-1",
+			args: []string{"--max-retries", "2"}, want: 2,
+			get: func(c *searxng.Config) any { return c.MaxRetries },
+		},
+		{
+			name: "allow-get-fallback=false overrides invalid env", envKey: "SEARXNG_ALLOW_GET_FALLBACK", envVal: "invalid",
+			args: []string{"--allow-get-fallback=false"}, want: false,
+			get: func(c *searxng.Config) any { return c.AllowGETFallback },
+		},
+		{
+			name: "invalid timeout flag fails", envKey: "SEARXNG_TIMEOUT", envVal: "10s",
+			args: []string{"--timeout", "0"}, wantErr: "invalid --timeout value",
+		},
+		{
+			name: "unrelated flag keeps invalid retries env", envKey: "SEARXNG_MAX_RETRIES", envVal: "-1",
+			args: []string{"--timeout", "5s"}, wantErr: "invalid SEARXNG_MAX_RETRIES value",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("SEARXNG_TIMEOUT", "")
+			t.Setenv("SEARXNG_MAX_RETRIES", "")
+			t.Setenv("SEARXNG_ALLOW_GET_FALLBACK", "")
+
+			unsetErr := errors.Join(
+				os.Unsetenv("SEARXNG_TIMEOUT"),
+				os.Unsetenv("SEARXNG_MAX_RETRIES"),
+				os.Unsetenv("SEARXNG_ALLOW_GET_FALLBACK"),
+			)
+			if unsetErr != nil {
+				t.Fatalf("os.Unsetenv() error = %v", unsetErr)
+			}
+
+			t.Setenv(tt.envKey, tt.envVal)
+			logBuf := captureTestSlog(t)
+
+			args := append([]string{"--searxng-url", "https://flag.example.com", "query"}, tt.args...)
+
+			_, flags, _, err := parseArgs(args)
+			if err != nil {
+				t.Fatalf("parseArgs() error = %v", err)
+			}
+
+			cfg, err := getConfig(flags, true)
+
+			var gotErr string
+			if err != nil {
+				gotErr = err.Error()
+			}
+
+			if tt.wantErr != "" {
+				assertContains(t, gotErr, tt.wantErr)
+
+				return
+			}
+
+			if err != nil || logBuf.String() != "" {
+				t.Fatalf("getConfig() err = %v, log = %q; want nil and empty", err, logBuf.String())
+			}
+
+			if got := tt.get(cfg); got != tt.want {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func captureTestSlog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+
+	var logBuf bytes.Buffer
+
+	prevLogger, prevWriter, prevFlags := slog.Default(), log.Writer(), log.Flags()
+
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, nil)))
+	t.Cleanup(func() {
+		slog.SetDefault(prevLogger)
+		log.SetOutput(prevWriter)
+		log.SetFlags(prevFlags)
+	})
+
+	return &logBuf
 }
 
 // TestRegisterFlagsDefaultPinning guards against the bug reported in
