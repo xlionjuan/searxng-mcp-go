@@ -13,68 +13,75 @@ import (
 	"searxng-mcp-go/internal/testhelper"
 )
 
-// --- isEmptyResponse tests ---
+// --- SearchResponse.IsEmpty tests ---
 
-func TestIsEmptyResponse(t *testing.T) {
+func TestSearchResponse_IsEmpty(t *testing.T) {
 	t.Parallel()
 
-	s := &SearXNGSearcher{}
+	t.Run("nil receiver", func(t *testing.T) {
+		t.Parallel()
+
+		var resp *SearchResponse
+		if !resp.IsEmpty() {
+			t.Fatal("IsEmpty() = false, want true for nil receiver")
+		}
+	})
 
 	t.Run("all empty", func(t *testing.T) {
 		t.Parallel()
 
-		if !s.isEmptyResponse(&SearchResponse{}) {
-			t.Fatal("isEmptyResponse() = false, want true for empty response")
+		if !(&SearchResponse{}).IsEmpty() {
+			t.Fatal("IsEmpty() = false, want true for empty response")
 		}
 	})
 
 	t.Run("with results", func(t *testing.T) {
 		t.Parallel()
 
-		if s.isEmptyResponse(&SearchResponse{
+		if (&SearchResponse{
 			Results: []SearchResult{{Title: "A"}},
-		}) {
-			t.Fatal("isEmptyResponse() = true, want false for response with results")
+		}).IsEmpty() {
+			t.Fatal("IsEmpty() = true, want false for response with results")
 		}
 	})
 
 	t.Run("with answers", func(t *testing.T) {
 		t.Parallel()
 
-		if s.isEmptyResponse(&SearchResponse{
+		if (&SearchResponse{
 			Answers: []Answer{{Answer: "test"}},
-		}) {
-			t.Fatal("isEmptyResponse() = true, want false for response with answers")
+		}).IsEmpty() {
+			t.Fatal("IsEmpty() = true, want false for response with answers")
 		}
 	})
 
 	t.Run("with infoboxes", func(t *testing.T) {
 		t.Parallel()
 
-		if s.isEmptyResponse(&SearchResponse{
+		if (&SearchResponse{
 			Infoboxes: []Infobox{{Infobox: "test"}},
-		}) {
-			t.Fatal("isEmptyResponse() = true, want false for response with infoboxes")
+		}).IsEmpty() {
+			t.Fatal("IsEmpty() = true, want false for response with infoboxes")
 		}
 	})
 
 	t.Run("with suggestions", func(t *testing.T) {
 		t.Parallel()
 
-		if s.isEmptyResponse(&SearchResponse{
+		if (&SearchResponse{
 			Suggestions: []string{"test"},
-		}) {
-			t.Fatal("isEmptyResponse() = true, want false for response with suggestions")
+		}).IsEmpty() {
+			t.Fatal("IsEmpty() = true, want false for response with suggestions")
 		}
 	})
 
 	t.Run("nil slices count as empty", func(t *testing.T) {
 		t.Parallel()
 
-		if !s.isEmptyResponse(&SearchResponse{
+		if !(&SearchResponse{
 			Results: nil,
-		}) {
-			t.Fatal("isEmptyResponse() = false, want true for nil Results")
+		}).IsEmpty() {
+			t.Fatal("IsEmpty() = false, want true for nil Results")
 		}
 	})
 }

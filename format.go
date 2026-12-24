@@ -371,11 +371,7 @@ func estimateFormattedSize(resp *searxng.SearchResponse) int {
 
 // formatResults formats search results as a readable string.
 func formatResults(resp *searxng.SearchResponse) string {
-	if resp == nil {
-		return emptyResultsFormatted
-	}
-
-	if len(resp.Results) == 0 && len(resp.Infoboxes) == 0 && len(resp.Answers) == 0 && len(resp.Suggestions) == 0 {
+	if resp.IsEmpty() {
 		return emptyResultsFormatted
 	}
 

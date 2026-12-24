@@ -29,13 +29,14 @@ type WeatherLocation = answer.WeatherLocation
 // WeatherMeasure is a type alias kept for backward compatibility.
 type WeatherMeasure = answer.WeatherMeasure
 
+const maxRetryCap = 20
+
 var (
 	errURLRequired           = errors.New("SearXNG URL cannot be empty")
 	errTimeoutNegative       = errors.New("timeout cannot be negative")
 	errTimeoutZero           = errors.New("timeout must be greater than zero; omit it to use the 8s default")
 	errMaxRetriesNegative    = errors.New("max retries cannot be negative")
 	errMaxRetriesTooLarge    = errors.New("max retries cannot exceed 20")
-	maxRetryCap              = 20
 	errRetryDelayNegative    = errors.New("retry delay cannot be negative")
 	errRetryDelayTooSmall    = errors.New("retry delay must be at least 1s when set explicitly")
 	errMaxRetryDelayNegative = errors.New("max retry delay cannot be negative")
@@ -249,6 +250,8 @@ type Infobox struct {
 }
 
 // SearchResponse is the normalized response returned to CLI and MCP callers.
+//
+//nolint:recvcheck // IsEmpty accepts nil *SearchResponse while MarshalJSON uses a value receiver for value marshaling
 type SearchResponse struct {
 	Query               string         `json:"query"`
 	Warning             string         `json:"warning"`
@@ -259,6 +262,18 @@ type SearchResponse struct {
 	Suggestions         []string       `json:"suggestions"`
 	UnresponsiveEngines [][]string     `json:"unresponsive_engines,omitempty"`
 	Debug               bool           `json:"-"`
+}
+
+// IsEmpty reports whether r is nil or contains no results, infoboxes, answers, or suggestions.
+func (r *SearchResponse) IsEmpty() bool {
+	if r == nil {
+		return true
+	}
+
+	return len(r.Results) == 0 &&
+		len(r.Infoboxes) == 0 &&
+		len(r.Answers) == 0 &&
+		len(r.Suggestions) == 0
 }
 
 // searchResponseJSON is an intermediate type used by MarshalJSON to avoid

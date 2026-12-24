@@ -354,7 +354,7 @@ func (s *SearXNGSearcher) classifyAttempt(
 		return nil, finishErr
 	}
 
-	isEmpty := s.isEmptyResponse(result)
+	isEmpty := result.IsEmpty()
 	outcome := classifyOutcome(ctx, attempt, maxRetries, resp, nil, isEmpty)
 
 	return &attemptResult{outcome: outcome, result: result}, nil
@@ -499,13 +499,6 @@ func collectHTTPErrorURLRedactions(err error, redactions map[string]string) {
 	case interface{ Unwrap() error }:
 		collectHTTPErrorURLRedactions(unwrapped.Unwrap(), redactions)
 	}
-}
-
-func (s *SearXNGSearcher) isEmptyResponse(resp *SearchResponse) bool {
-	return len(resp.Results) == 0 &&
-		len(resp.Infoboxes) == 0 &&
-		len(resp.Answers) == 0 &&
-		len(resp.Suggestions) == 0
 }
 
 func (s *SearXNGSearcher) logDebugRequest(req *http.Request, body string) {
