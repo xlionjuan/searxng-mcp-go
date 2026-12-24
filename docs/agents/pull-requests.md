@@ -27,7 +27,7 @@ Use the existing Git identity as-is without modifying Git config or commit envir
 
 ## Local Reports
 
-Ignore `REPORT.md` unless explicitly asked for a local report, and never commit it. Put handoff context (what/why changed, commands run, risks/follow-up, docs impact) in the PR body or GitHub comments; see [docs/agents/local-reports.md](local-reports.md).
+See [docs/agents/local-reports.md](local-reports.md) for `REPORT.md` rules. Put handoff context (what/why changed, commands run, risks/follow-up, docs impact) in the PR body or GitHub comments.
 
 ## Documentation Updates
 

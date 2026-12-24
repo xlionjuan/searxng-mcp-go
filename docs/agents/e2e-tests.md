@@ -37,8 +37,9 @@
 
 `.github/workflows/e2e.yml` wraps all E2E test suites — those matching
 `-run 'TestMCP'` (which covers the `TestMCPFunctional_*`, `TestMCPStdioE2E_*`,
-`TestMCPErrors_*`, `TestMCPLifecycle_*`, `TestMCPFirstMessage_*`, and
-`TestMCPExitCode_StdinValidation` families) and `-run 'TestCLISmoke'` — in a
+`TestMCPErrors_*`, `TestMCPLifecycle_*`, `TestMCPFirstMessage_*`,
+`TestMCPExitCode_StdinValidation`, and
+`TestMCPExitCode_SIGINTCancelsInFlightSearch` families) and `-run 'TestCLISmoke'` — in a
 native 3-attempt shell retry loop (`10s` delay between failed attempts). The
 `E2E test — MCP stdio (with retry)` and `E2E test — CLI smoke (with retry)`
 steps delegate the `go test` invocations to the root `justfile` via

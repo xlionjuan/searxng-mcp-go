@@ -88,7 +88,7 @@ trigger the HTTP warning:
 
 The check is intentionally literal — there is no DNS resolution and no
 suffix allowlist. Users who need a private-network exception for a custom
-suffix must use a literal RFC 1918/4193 address, an `localhost` hostname,
+suffix must use a literal RFC 1918/4193 address, a `localhost` hostname,
 or terminate TLS in front of SearXNG.
 
 ## Warning Message

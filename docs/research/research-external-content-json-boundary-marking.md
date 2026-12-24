@@ -1,5 +1,7 @@
 # JSON Boundary Marking for External Content: Research Report
 
+> **Historical / Informational:** This research report is a point-in-time snapshot (2026-05-10) kept for reference only. It does not specify current `searxng-mcp-go` behavior; see [OUTPUT_FORMAT.md](../OUTPUT_FORMAT.md) and [PROMPT_INJECTION_SAFETY.md](../PROMPT_INJECTION_SAFETY.md) for current guidance.
+
 Research date: 2026-05-10
 
 ---
@@ -61,7 +63,7 @@ Some REST APIs add a `warnings` array or `_warnings` field to responses to indic
   "warnings": [
     {
       "code": "EXTERNAL_SOURCE",
-      "message": "此結果來自第三方不可信來源",
+      "message": "This result comes from an untrusted third-party source",
       "source_url": "https://example.com/untrusted"
     }
   ]
@@ -93,7 +95,7 @@ OWASP AI Exchange recommends "clearly marking untrusted data and telling the mod
 **Recommended approach** (not a mandatory format):
 ```
 --- UNTRUSTED DATA BEGIN ---
-[外部內容]
+[External content]
 --- UNTRUSTED DATA END ---
 ```
 
@@ -111,11 +113,11 @@ The MCP specification defines a `ToolAnnotations` interface that lets servers de
 
 ```typescript
 interface ToolAnnotations {
-  destructiveHint?: boolean;     // 是否具破壞性
-  idempotentHint?: boolean;      // 是否冪等
-  openWorldHint?: boolean;       // 是否與外部/不可信資料互動
-  readOnlyHint?: boolean;        // 是否唯讀
-  title?: string;                // 人類可讀標題
+  destructiveHint?: boolean;     // Whether the tool is destructive
+  idempotentHint?: boolean;      // Whether the tool is idempotent
+  openWorldHint?: boolean;       // Whether the tool interacts with external/untrusted data
+  readOnlyHint?: boolean;        // Whether the tool is read-only
+  title?: string;                // Human-readable title
 }
 ```
 
@@ -155,9 +157,9 @@ The MCP specification also defines annotations at the Content Item level for tex
 
 ```typescript
 interface Annotations {
-  audience?: Role[];     // 目標受眾（user, assistant）
-  priority?: number;     // 優先級 (0.0 - 1.0)
-  lastModified?: string; // ISO-8601 修改時間
+  audience?: Role[];     // Target audience (user, assistant)
+  priority?: number;     // Priority (0.0 - 1.0)
+  lastModified?: string; // ISO-8601 modification timestamp
 }
 ```
 
@@ -167,7 +169,7 @@ interface Annotations {
 ```json
 {
   "type": "text",
-  "text": "搜尋結果內容...",
+  "text": "Search result content...",
   "annotations": {
     "audience": ["assistant"],
     "priority": 0.5
@@ -366,7 +368,7 @@ prompt = (
     .build(private_key)
 )
 
-# 在送入 LLM 之前驗證
+# Validate before passing to the LLM
 if validate(prompt.to_plain_string(), public_key):
     response = llm.generate(prompt.to_plain_string())
 ```
@@ -409,7 +411,7 @@ boundary = TrustBoundary()
 
 @boundary.guard
 async def process_untrusted_content(content: str) -> str:
-    # 檢查 instruction-takeover、secret-exfiltration 等模式
+    # Check for patterns such as instruction-takeover and secret-exfiltration
     return sanitized_content
 ```
 
@@ -517,17 +519,17 @@ Content-Security-Policy: require-trusted-types-for 'script'; trusted-types myPol
 
 **JavaScript API**:
 ```javascript
-// 建立 trusted type policy
+// Create a trusted type policy
 const policy = trustedTypes.createPolicy('myPolicy', {
   createHTML: (untrusted) => {
-    // 消毒邏輯
+    // Sanitization logic
     return DOMPurify.sanitize(untrusted);
   }
 });
 
-// 使用
+// Usage
 element.innerHTML = policy.createHTML(untrustedString);
-// 直接賦值：element.innerHTML = untrustedString → 瀏覽器拒絕！
+// Direct assignment: element.innerHTML = untrustedString → rejected by the browser!
 ```
 
 **Advantages**:
@@ -639,7 +641,7 @@ Cross-Origin-Embedder-Policy: require-corp
    ```json
    {
      "type": "text",
-     "text": "搜尋結果內容...",
+     "text": "Search result content...",
      "annotations": {
        "audience": ["assistant"],
        "x-trusted": false,

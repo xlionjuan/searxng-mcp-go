@@ -99,9 +99,12 @@ flagging the rendering-vs-data-model distinction.
 - `format.go` no longer defines `truncateRunes`. Both call sites in
   `formatResults` (infobox content and result content) call
   `searxng.TruncateRunes`.
-- `internal/searxng/deduplicate.go` no longer defines
-  `truncateAtRunes`. `answerPrefixMatch` calls `TruncateRunes` for
-  the 200-rune prefix and the lowercased 200-rune prefix.
+- `internal/searxng/deduplicate.go` is now a thin wrapper delegating to
+  `answer.DeduplicateAnswers`, and no longer defines `truncateAtRunes`.
+  `answerPrefixMatch` in `internal/searxng/answer/deduplicate.go` calls
+  `TruncateRunes` (from `internal/searxng/answer/truncate.go`) with
+  `dedupPrefixRunes` (200) after optional lowercasing and stripping the
+  `" More at Wikipedia"` suffix.
 - `MaxContentRunes` is unchanged in value (4000). Its docstring is
   rewritten to clarify the CLI-only scope. `CONTEXT.md` (now `GLOSSARY.md`) is updated
   to match.

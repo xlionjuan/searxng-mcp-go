@@ -1,5 +1,7 @@
 # SearXNG Language Parameter Research
 
+> **Historical / Informational:** This note preserves language-parameter comparison research for reference only. It reflects the point-in-time investigation and may not stay current with later code changes; see [MCP_TOOLS.md](../MCP_TOOLS.md) for the current parameter contract.
+
 ## Current Behavior
 
 The implementation uses the `language` parameter end-to-end.

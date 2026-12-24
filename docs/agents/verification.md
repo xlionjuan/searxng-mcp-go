@@ -1,27 +1,37 @@
 # Verification
 
-- Code changes must be verified with the narrowest meaningful build/test
-  commands before committing. Broaden verification for shared behavior, public
-  interfaces, test infrastructure, or release/CI changes.
-- PR agents must run local verification before opening or updating a PR or
-  reporting the task complete. **Run `just verify`** for Go code, Go tests,
-  dependencies, Go-related scripts, or workflows that execute or configure Go
-  build/test/lint/release behavior. This mirrors the non-E2E CI pipeline
-  (test.yml + lint.yml).
-- Do not run `just verify` for changes that cannot affect Go code,
-  dependencies, build, test, lint, or release behavior. For example, pure
-  documentation changes and GitHub Actions metadata or prompt-only changes
-  should use narrow validation such as diff checks, YAML parsing, or actionlint
-  when available.
-- If `golangci-lint` is unavailable, run `go vet ./...` as the fallback static
-  check, skip the lint variants, and state in the PR body that the linter
-  itself could not be run.
+- Verify code changes with the narrowest meaningful build/test commands before
+  committing. Broaden verification for shared behavior, public interfaces, test
+  infrastructure, or release/CI changes.
 - If a subagent made code changes, the coordinating agent must review and verify
   those changes before committing.
 - Never trust your own knowledge of version numbers, release dates, or
-  specification statuses. Time-sensitive external facts must be verified against
-  a current authoritative source before being stated as fact; if verification is
+  specification statuses. Verify time-sensitive external facts against a current
+  authoritative source before stating them as fact; if verification is
   unavailable, avoid the claim or state the verification gap.
+
+## Completion Gate for AI Agents
+
+Before opening a PR, updating a PR, or reporting a code-changing task
+complete, run the gate matching the touched surface:
+
+- **Go code, Go tests, Go dependencies, Go-related scripts, or workflows that
+  alter Go setup, commands, tests, linting, release artifacts, generated files,
+  or required environment**: run `just verify`. This runs `deps`, `fmt-check`,
+  `vet`, `lint`, `mod-tidy`, `build`, `test-cover`, and `test-stress`, mirroring
+  `.github/workflows/test.yml` and `.github/workflows/lint.yml` (CI-only steps
+  such as coverage-artifact upload excluded).
+- **Pure documentation or non-Go workflow metadata** (triggers, concurrency
+  groups, non-mutating permissions, dispatch inputs, OpenCode prompts, labels,
+  comments, job names): do not run `just verify`. Inspect the diff and run
+  `git diff --check`; also run `actionlint` or a YAML parser when available.
+- **Unavailable tools**: if `golangci-lint` is unavailable, run `go vet ./...`
+  as the fallback static check, skip the lint variants, and state in the PR
+  body or final response that the linter could not be run. If a missing tool
+  prevents running `just verify`, do not claim the task is fully verified.
+- **CI-only checks**: do not treat the E2E workflow (requires the SearXNG test
+  server) or CodeQL as pre-completion requirements for AI agents; they remain
+  GitHub Actions status checks.
 
 ## Individual Recipes
 
@@ -64,46 +74,13 @@ incorrect invariant, then commit the minimized input with the fix only when it
 represents a meaningful regression. Ordinary Go tests will replay committed
 corpus entries; generated corpus is not otherwise synchronized or persisted.
 
-## Completion Gate for AI Agents
-
-Before any AI agent opens a PR, updates a PR, or reports a code-changing task
-complete, it must run the gate that matches the touched surface.
-
-**For Go code, Go tests, Go dependencies, Go-related scripts, or workflow
-changes that alter Go setup, Go commands, test/lint commands, release builds,
-or required environment for Go execution**, run:
-
-```bash
-just verify
-```
-
-This runs all build/test/lint steps from `.github/workflows/test.yml` and
-`.github/workflows/lint.yml` (CI-only steps such as coverage-artifact upload
-excluded), matching the CI verification gate.
-
-For workflow-only changes that do not affect Go execution, use targeted
-workflow validation instead of `just verify`. Examples include trigger
-metadata, concurrency groups, permissions that do not enable code mutation,
-manual-dispatch inputs, OpenCode prompts, labels, comments, or job names. At
-minimum, inspect the diff and run `git diff --check`; also run `actionlint` or a
-YAML parser when available. If the workflow change can change Go commands,
-toolchain versions, dependency behavior, test coverage, linting, release
-artifacts, or generated files, use `just verify` instead.
-
-Do not treat the E2E workflow as a pre-completion requirement for AI agents.
-E2E requires the SearXNG test server and remains a pull-request status check.
-CodeQL is also a GitHub Actions status check rather than a repo-local command
-that agents should try to reproduce before completion.
-
-If a required tool is unavailable, use the documented fallback when one exists
-and state the exact limitation in the PR body or final response. If the missing
-tool means `just verify` could not be run, do not claim the task is fully
-verified.
+## E2E Exit-Code Tests
 
 E2E retry tweaks and the `e2eMCPEnv` helper live in `docs/MCP_TESTING.md`;
-do not duplicate them here. The CLI exit-code tests in
+do not duplicate them here. The CLI and MCP exit-code tests in
 `e2e_exitcode_test.go` are part of the default `go test ./...` set (they
 do not require a live server), so they are exercised by `just verify`.
-Of those, `TestMCPExitCode_StdinValidation` also matches the E2E workflow's
-`-run 'TestMCP'` filter, while `TestValidationExitCode` runs under
-`just verify` only.
+Of those, `TestMCPExitCode_StdinValidation` and
+`TestMCPExitCode_SIGINTCancelsInFlightSearch` (which uses a local blocking mock
+server) also match the E2E workflow's `-run 'TestMCP'` filter, while
+`TestValidationExitCode` runs under `just verify` only.

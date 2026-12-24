@@ -49,7 +49,7 @@ export SEARXNG_URL=https://your-searxng-instance.example.com
 
 > **Warning:** Using `http://` for a non-private SearXNG host triggers a non-suppressible warning on every invocation: *"Using HTTP for non-private host. Search queries may be transmitted in clear text. Search results could be intercepted and modified by a MITM attacker."*
 >
-> A host is considered private only if it matches one of the following RFC-grounded criteria (see [ADR-003](https://github.com/xlionjuan/searxng-mcp-go/blob/main/docs/adr/003-http-warning-for-non-private-hosts.md)):
+> A host is considered private only if it matches one of the following RFC-grounded criteria (see [ADR-003](adr/003-http-warning-for-non-private-hosts.md)):
 > - Hostname: `localhost` or any subdomain of `localhost` (e.g., `something.localhost`)
 > - IPv4 address in: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.0.2.0/24`, `192.88.99.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `224.0.0.0/4`, `255.255.255.255/32`
 > - IPv6 address in: `::`, `::1`, `fc00::/7`, `fe80::/10`, `ff00::/8`
@@ -130,9 +130,9 @@ example `SEARXNG_MAX_RETRIES=-1`) are **not** treated this way — they are
 rejected as a hard startup error, as described below.
 
 If you need strict validation (for example in CI), prefer the
-`--timeout` and `--max-retries` CLI flags instead of the environment
-variables. Invalid CLI values follow two distinct paths depending on
-where they are rejected:
+`--timeout`, `--max-retries`, and `--allow-get-fallback` CLI flags instead of
+the environment variables. Invalid CLI values follow two distinct paths
+depending on where they are rejected:
 
 - **Flag parse errors** — values the command-line parser cannot
   interpret at all (for example `--timeout=abc`) are caught before
@@ -209,7 +209,9 @@ the `env` block above. Remove it once the issue is diagnosed.
 
 ### CLI Mode Configuration
 
-When running in CLI mode (with a query argument), command-line flags can be used directly:
+Any CLI argument activates CLI mode (including standalone flags such as `--help`,
+`--version`, or `--json`). When running in CLI mode, command-line flags can be
+used directly:
 
 ```bash
 # Custom SearXNG server via flag
@@ -224,6 +226,11 @@ searxng-mcp-go "query" --timeout=8s --max-retries=5
 # GET fallback opt-in via flag
 searxng-mcp-go "query" --allow-get-fallback
 ```
+
+`--allow-get-fallback` (default: `false`) enables POST→GET fallback for `405`
+and `501` responses in CLI mode and overrides `SEARXNG_ALLOW_GET_FALLBACK`. Use
+`--allow-get-fallback=false` to explicitly disable it even if the environment
+variable is set to `1`.
 
 Set `NO_COLOR` to any non-empty value, or set `TERM=dumb`, to print errors
 without ANSI color escape sequences.

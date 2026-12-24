@@ -119,8 +119,10 @@ The server exposes a single **`search`** tool. For full parameter details, respo
 **Priority:** CLI flag > environment variable > hardcoded default.
 
 > **Invalid values:** Values that cannot be parsed (e.g., `SEARXNG_TIMEOUT=abc`)
-> produce a warning on stderr and fall back to the built-in default. The process
-> continues running. For strict validation, use the CLI flags (`--timeout`,
+> produce a warning on stderr and are ignored: if a corresponding CLI flag is
+> set (e.g., `--timeout`, `--max-retries`, `--allow-get-fallback`), that flag
+> value is used; otherwise the built-in default is used. The process continues
+> running. For strict parse-time validation, use the CLI flags (`--timeout`,
 > `--max-retries`, `--allow-get-fallback`), which exit with a non-zero status on
 > invalid input.
 >
@@ -142,6 +144,10 @@ The server exposes a single **`search`** tool. For full parameter details, respo
 
 ## More Documentation
 
+- [Documentation Index](docs/README.md) — Overview of all user, technical, ADR, research, and agent docs
 - [Installation and Configuration Guide](docs/INSTALL.md) — User installation and MCP configuration
 - [MCP Tool Reference](docs/MCP_TOOLS.md) — Full tool parameters, response format, error reference
+- [Architecture Decision Records](docs/adr/README.md) — Key design and policy decisions
+- [Security Policy](SECURITY.md) — Supported versions, vulnerability reporting, and security references
+- [Releases & Changelog](https://github.com/xlionjuan/searxng-mcp-go/releases) — Release notes and prebuilt binaries
 - [AGENTS.md](AGENTS.md) — Project documentation for AI agents

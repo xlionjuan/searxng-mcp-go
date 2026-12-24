@@ -47,6 +47,7 @@ script changes or ownership checks.
 | `searxng-server-test/02-stop.sh` | Stop background instance; `--force` kills orphans |
 | `searxng-server-test/03-status.sh` | Report live / degraded / stale / dead / orphan state |
 | `searxng-server-test/50-sync-searxng-requirement-to-pyproject.sh` | Re-import upstream requirements into pyproject.toml and refresh uv.lock |
+| `searxng-server-test/apply-settings.py` | Round-trip YAML updates to `settings.yml` via `ruamel.yaml` (random `secret_key`, JSON format, `outgoing.max_request_timeout`, `general.contact_url`, target engines, and offline `empty engine`; supports `--dry-run`) |
 | `searxng-server-test/lib-searxng-pid.sh` | Shared `is_searxng_pid` ownership check |
 | `searxng-server-test/test-pid-helper.sh` | Shell unit tests for `is_searxng_pid` |
 

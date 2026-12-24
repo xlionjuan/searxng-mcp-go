@@ -1,6 +1,6 @@
 # ADR-012: `SearXNGSearcher.Close` Cancels In-Flight Searches
 
-**Status:** Accepted
+**Status:** Accepted (amended 2026-07-20, 2026-12-24)
 **Date:** 2026-06-07
 
 ## Context
@@ -116,3 +116,14 @@ defensive nil guard deliberately exercises that case (see `searchContext`).
   positive timeout, so default searchers create and own their client via
   `newHTTPClient`.)
 - No behavior change was introduced to update this ADR.
+
+## Amendment (2026-12-24): Immediate Close on MCP Shutdown Signal
+
+In `mcp.go`, `runMCPServerWithContext` registers a `context.AfterFunc(ctx, ...)`
+callback that invokes `closeSearcher(searchProvider)` immediately when `ctx` is
+canceled (e.g. `SIGINT`/`SIGTERM`), rather than waiting for `server.Run` to
+return before the deferred `closeSearcher` in `runMCPMode` executes. A
+`closeDone` channel ensures `runMCPServerWithContext` waits for an active close
+callback to finish before returning (when `stopClose()` returns `false`). This
+aborts in-flight HTTP requests and retry backoffs promptly even while stdin
+remains open.

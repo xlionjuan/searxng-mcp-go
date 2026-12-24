@@ -1,5 +1,7 @@
 # SearXNG MCP AI UX Testing Guide
 
+> **Historical / Informational:** This guide documents an exploratory AI UX testing workflow and is kept for reference only. It may reference older tool workflows or external agent setups; see [MCP_TESTING.md](../MCP_TESTING.md) for current testing guidance.
+
 > This document establishes an "UX testing" workflow conducted by AI — unlike unit tests that verify functional correctness, UX testing evaluates whether the tools feel good to use from the **user (AI agent) perspective**, and quantifies feedback to drive improvements.
 
 ---

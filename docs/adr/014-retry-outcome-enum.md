@@ -60,7 +60,7 @@ Changes:
 - `classifyOutcome` returns `OutcomeEmptyExhausted` when `isEmpty && attempt >= maxRetries` (empty response with no retries remaining).
 - `ShouldRetry` treats `OutcomeEmptyExhausted` as non-retryable (returns
   `false`), consistent with its final-attempt semantics.
-- `Search()` handles `OutcomeEmptyExhausted` after `OutcomeSuccess`. The two
+- `searchWithRetries()` handles `OutcomeEmptyExhausted` after `OutcomeSuccess`. The two
   values are mutually exclusive (a response cannot be both exhausted and
   successful), so the check order is just a convention.
 - `errSearchEmptyResults` is promoted from internal tracking error to the
@@ -84,6 +84,11 @@ Changes:
     non-final attempts, non-retryable status codes abort. 501 is excluded from
     retryable 5xx because it is a deterministic method-rejection: when GET
     fallback is disabled, retrying sends the same POST to the same rejection.
+    In `classifyAttempt` (`internal/searxng/searcher.go`), `errResponseReadFailed`
+    (defined in `internal/searxng/response.go` for body-read failures such as
+    unexpected EOF or connection reset) is explicitly mapped to `OutcomeRetry`
+    so transient read errors retry; invalid JSON, HTML responses, unexpected
+    content types, and oversized bodies remain non-retryable hard failures.
 - **Non-backward compatible terminal behaviour.** The original decision
     returned an empty success response when all retries were exhausted on an
     empty SearXNG reply. This extension changes that to a terminal error. MCP

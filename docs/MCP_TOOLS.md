@@ -277,8 +277,8 @@ Search error examples — the response format depends on whether the error is a 
 |-----------------|---------------------------------------------|
 | Network failure (wrapped as `SearXNGError`) | `Search error: searxng error (status 0): failed to execute search request: <error description>` (full error logged server-side) |
 | SearXNG HTTP error (4xx/5xx, wrapped as `SearXNGError`) | `Search error: searxng error (status <N>) - content-type <type>: <error description>` (full error logged server-side) |
-| POST `/search` rejected with 405/501 | `Search error: searxng error (status 405/501) - content-type <type>: search method rejected` (full error logged server-side; fix the reverse proxy or opt in with `SEARXNG_ALLOW_GET_FALLBACK=1`) |
-| GET fallback enabled but fails | `Search error: searxng error (status 405/501) - content-type <type>: search method rejected` — underlying `errGETFallbackUsed` + failure details logged server-side |
+| POST `/search` rejected with 405/501 | `Search error: searxng error (status 405/501) - content-type <type>: search method rejected: SearXNG rejected the search request; check reverse proxy method handling or set SEARXNG_ALLOW_GET_FALLBACK=1 to opt in to GET fallback` (full error logged server-side; the `SEARXNG_ALLOW_GET_FALLBACK=1` hint is emitted only for HTTP `405` and `501`, not `403` which returns `forbidden: access denied`) |
+| GET fallback enabled but fails | `Search error: searxng error (status 405/501) - content-type <type>: search method rejected: SearXNG rejected the search request; check reverse proxy method handling or set SEARXNG_ALLOW_GET_FALLBACK=1 to opt in to GET fallback` — underlying `errGETFallbackUsed` + failure details logged server-side (note: `content-type <type>` is omitted when the original 405/501 response has no `Content-Type` header) |
 | Empty results after exhausting retries | `Search error: searxng error (status 0): failed to execute search request: search returned empty results after all retries` |
 | Invalid JSON from SearXNG | `Search error: searxng error (status <N>) - content-type <type>: <error description>` (full error logged server-side) |
 | HTML response (JSON disabled) | `Search error: request failed` (full error logged server-side) |
@@ -346,7 +346,7 @@ When a search attempt fails, the server classifies the outcome and decides wheth
 ```
 delay = baseDelay * 2^attempt (capped at maxDelay)
 jitter = delay/2 + random(0, delay/2)
-final wait = max(jittered wait, 1 second, capped at maxDelay)
+final wait = min(max(jittered wait, 1 second), maxDelay)
 ```
 
 The base delay defaults to 1 second; the maximum delay defaults to 30 seconds. A 1-second floor ensures the jittered wait never drops below an operationally meaningful minimum for an upstream metasearch service that may fan out to multiple engines. Any explicit `RetryDelay` or `MaxRetryDelay` below 1 second is rejected at configuration time.

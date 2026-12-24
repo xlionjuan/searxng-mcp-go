@@ -5,7 +5,7 @@ A Model Context Protocol (MCP) server providing web search via the SearXNG meta-
 ## Orientation
 
 - Entry points: `main.go`, `cli.go`, `mcp.go`, `format.go`; core package: `internal/searxng/` (answer types and deduplication in `internal/searxng/answer/`).
-- E2E and stress tests (`e2e_*_test.go`) require build tags `e2e` and `stress`.
+- Test build tags: untagged tests (including `e2e_cli_test.go`, `e2e_exitcode_test.go`, and `e2e_mockserver_test.go`) run by default; `e2e` gates `e2e_error_test.go`, `e2e_functional_test.go`, `e2e_helper_test.go`, `e2e_lifecycle_test.go`, and `e2e_mcp_test.go`; `stress` gates `concurrency_test.go`; `e2e && stress` gates `e2e_stress_test.go`.
 - `golden_capture_test.go` is a byte-for-byte lock on `formatResults()` output; update its inline golden string for any intentional formatting change.
 
 ## Agent skills
@@ -45,13 +45,13 @@ Single-context layout (`GLOSSARY.md` and `docs/adr/`). See [docs/agents/domain.m
 - Keep `.gitignore` untouched unless explicitly asked, and keep the MCP handler's `User-Agent` header unchanged.
 - Use patch-style edits for existing files and file-write primitives for new files (avoid `sed -i`, shell heredocs, or output redirection).
 - Remove untracked junk files such as `*~` before committing. Treat `REPORT.md` as local-only scratch.
-- Write all documentation (`docs/*.md`, `README.md`, `GLOSSARY.md`, `AGENTS.md`) in English, and update related docs in every PR.
+- Write all documentation (`docs/**/*.md`, `README.md`, `GLOSSARY.md`, `AGENTS.md`) in English, and update related docs in every PR.
 
 ### Go Toolchain, Skills & Verification
 
 - Run `which go` before any Go command; if it fails, stop and report — never install, download, or work around a missing Go toolchain.
 - When `cc-skills-golang` is available, locate and read the skill files matching the task's implementation or review domains (do not restrict coding work to review skills) before editing, reviewing, or claiming completion. Repository rules override generic skill advice.
-- Run `just verify` locally before every commit touching Go code, tests, dependencies, or Go-related scripts/workflows (covers build, vet, lint, race tests, stress tests, mod tidy, and coverage). Pure `.md` changes are exempt.
+- Run `just verify` locally before every commit touching Go code, tests, dependencies, or Go-related scripts/workflows (covers `deps`, `fmt-check`, `vet`, `lint`, `mod-tidy`, `build`, `test-cover`, and `test-stress`). Pure `.md` changes are exempt.
 - Start the local test server with `just test-server-start` — never run `searxng-server-test/01-start-fg.sh`. Core functional E2E tests assert non-zero results (with a WARNING SUMMARY path for live-server edge cases); never broaden owner-approved exceptions without approval.
 
 ### Git, GitHub & Releases

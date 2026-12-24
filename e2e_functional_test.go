@@ -471,7 +471,7 @@ func TestMCPFunctional_ResponseStructure(t *testing.T) {
 //
 // The previous shell steps asserted live-server behavior with `grep`,
 // `python3 -c` heredocs, and `|| echo "WARN:..."` fallbacks. None of those
-// patterns survive AGENTS.md "E2E Tests" rules: grep / python3 assertions
+// patterns survive docs/agents/e2e-tests.md rules: grep / python3 assertions
 // cannot route through the WARNING SUMMARY path, and `|| echo` makes the
 // whole step exit 0 even when the expected evidence is missing.
 //
@@ -547,7 +547,7 @@ func TestCLISmoke(t *testing.T) { //nolint:gocognit,gocyclo,cyclop,maintidx // l
 	// assertResultsNotEmpty records a WARNING SUMMARY entry when results
 	// are empty and otherwise asserts that every result has a title and
 	// URL. This mirrors the "core functional tests assert non-zero
-	// results" rule from AGENTS.md.
+	// results" rule from docs/agents/e2e-tests.md.
 	//
 	// Per-result title/URL quality checks are routed to WARNING SUMMARY
 	// rather than fatal: individual engines (e.g. Google News) can

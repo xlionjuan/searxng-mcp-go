@@ -39,18 +39,18 @@ for _, p := range searxng.SearchParams {
     props[p.Name] = p.JSONSchema()
 }
 
-// main.go — registerFlags
-for _, p := range searxng.SearchParams {
-    defaultVal, err := p.FlagDefault()
-    switch v := defaultVal.(type) {
-    case string: r.searchFlags[p.Name] = fs.String(p.Name, v, p.Description)
-    case int:    r.searchFlags[p.Name] = fs.Int(p.Name, v, p.Description)
-    }
+// main.go — registerFlags / registerSearchParam
+for _, param := range searxng.SearchParams {
+    registerSearchParam(fs, param, stringTargets, intTargets)
 }
+// registerSearchParam calls param.FlagDefault(), binds known params via
+// fs.StringVar / fs.IntVar into stringTargets / intTargets (or falls back to
+// fs.String / fs.Int).
 
-// cli.go — printCLIHelp
-for _, p := range searxng.SearchParams {
-    fmt.Println(p.CLIHelpLine())
+// cli.go — searchParamsHelpLines (injected into cliHelpTemplate by printCLIHelp)
+for _, param := range searxng.SearchParams {
+    sb.WriteString(param.CLIHelpLine())
+    sb.WriteByte('\n')
 }
 ```
 
@@ -59,9 +59,12 @@ for _, p := range searxng.SearchParams {
 - **No init() needed.** Schema computation is lazy and per-call; no
   `//nolint:gochecknoinits` required.
 - **Drift resistance.** Each consumer calls a method whose contract is tested
-  by a single test in `params_validation_drift_internal_test.go`
-  (`TestParamDefJSONSchema`). The ~500-line drift test file shrinks because
-  the per-consumer mappings are now methods, not copied logic.
+  in `internal/searxng/params_validation_drift_internal_test.go`
+  (`TestParamDefJSONSchema`, `TestJSONSchemaDefaultDerivesFromConstant`,
+  `TestJSONSchemaStringDefaultDerivesFromConstant`, `TestParamDefFlagDefault`,
+  and `TestParamDefCLIHelpLine`). While per-consumer mapping logic moved into
+  methods, the drift test file subsequently grew to 700 lines to lock each
+  renderer contract explicitly.
 - **No exported Schema field.** `ParamDef` no longer exposes a pre-computed
   map, removing the mutation-hazard concern.
 - **No change to ParamDef fields.** The existing `CLIHelp`, `CLIType`,

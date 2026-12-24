@@ -166,8 +166,12 @@ shutdown, or stdio framing regressions.
 Three files are not gated by the `e2e` build tag:
 `e2e_exitcode_test.go`, `e2e_cli_test.go`, and `e2e_mockserver_test.go`.
 They exercise the built binary as a subprocess with no external dependencies
-(no live SearXNG server, no MCP session) and run in under a second each,
-so they ship in the default `go test ./...` set alongside the unit tests.
+(no live SearXNG server) and run quickly, so they ship in the default
+`go test ./...` set alongside the unit tests. Most of them do not open an MCP
+session; the exception is `TestMCPExitCode_SIGINTCancelsInFlightSearch` in
+`e2e_exitcode_test.go`, which connects an MCP client over `mcp.IOTransport`
+and `os.Pipe` to an in-process blocking `httptest.Server` to verify that
+`SIGINT` cancels an in-flight search and exits cleanly with code 0.
 
 ### Pattern
 
@@ -243,10 +247,22 @@ rebuilding the binary for every test). Only the ungated CLI tests
 per-test in `t.TempDir()` via `buildTestBinary`.
 
 `e2e_exitcode_test.go` does not use `mcp.CommandTransport` and is not gated
-by the `e2e` build tag; it asserts CLI exit codes via raw `exec.Command` and
-builds its own binary in `t.TempDir()` regardless of `E2E_MCP_BINARY`. It
-runs as part of the default `go test ./...` set, so CI's regular test job
-picks it up via the `-tags=stress`-less default run.
+by the `e2e` build tag; it builds its own binary in `t.TempDir()` regardless
+of `E2E_MCP_BINARY`. It asserts CLI exit code 1 (`TestValidationExitCode`) and
+MCP stdin-validation exit code 2 (`TestMCPExitCode_StdinValidation`) via raw
+`exec.CommandContext`, and verifies `SIGINT` cancellation of an in-flight MCP
+search (`TestMCPExitCode_SIGINTCancelsInFlightSearch`) using raw
+`exec.CommandContext` + `os.Pipe` with `mcp.IOTransport` against a local
+blocking `httptest.Server`. It runs as part of the default `go test ./...` set,
+so CI's regular test job picks it up via the `-tags=stress`-less default run.
+When `-tags=e2e -run 'TestMCP'` is executed (via `just test-e2e-mcp`), it
+matches all `TestMCP*` functions in the package — including both
+`TestMCPExitCode_StdinValidation` and
+`TestMCPExitCode_SIGINTCancelsInFlightSearch`, as well as the `TestMCP_*`
+tests in `mcp_tool_test.go`, the `TestMCPSearchSchema*` tests in
+`centralization_drift_test.go`, and the tagged E2E families
+(`TestMCPFunctional_*`, `TestMCPStdioE2E_*`, `TestMCPErrors_*`,
+`TestMCPLifecycle_*`, `TestMCPFirstMessage_*`).
 
 ### `SEARXNG_MAX_RETRIES=2`
 
@@ -285,7 +301,7 @@ verify.
 |-------|--------|-------|-----------------|
 | Unit | direct handler call (`NewSearchToolHandler()`) | `mcp_tool_test.go`, `internal/searxng/*_test.go` | Search logic, input validation, JSON response shape |
 | MCP integration | `mcp.NewInMemoryTransports()` (`net.Pipe` in-process) | `mcp_tool_test.go` | MCP protocol wiring, tool registration, schema, session lifecycle |
-| CLI subprocess (default `go test ./...`) | raw `exec.Command` on the built binary | `e2e_exitcode_test.go`, `e2e_cli_test.go`, `e2e_mockserver_test.go` | CLI exit code contract, stderr/stdout split, flag parsing |
+| CLI / subprocess (default `go test ./...`) | raw `exec.CommandContext` (plus `os.Pipe` + `mcp.IOTransport` for `TestMCPExitCode_SIGINTCancelsInFlightSearch`) | `e2e_exitcode_test.go`, `e2e_cli_test.go`, `e2e_mockserver_test.go` | CLI exit code contract, stdin-validation exit code, `SIGINT` cancellation, stderr/stdout split, flag parsing, mock network boundaries |
 | MCP E2E (stdio, `-tags=e2e`) | `exec.Command` + `mcp.CommandTransport` (subprocess) | `e2e_mcp_test.go`, `e2e_functional_test.go`, `e2e_error_test.go`, `e2e_lifecycle_test.go` | Real stdio framing, env-var startup, process lifecycle, live SearXNG behavior |
 | MCP E2E stress (stdio, `-tags='e2e stress'`) | `exec.Command` + `mcp.CommandTransport` (subprocess) | `e2e_stress_test.go` | Concurrent searches, lifecycle concurrency; suite-wide goroutine-leak guard active during stress runs |
 | Manual / smoke | MCP Inspector, CI shell smoke | `.github/workflows/e2e.yml` | Interactive verification, deterministic exit-code smoke |
