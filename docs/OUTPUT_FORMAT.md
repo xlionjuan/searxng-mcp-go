@@ -83,7 +83,7 @@ Go's `encoding/json.Marshal` emits fields in struct declaration order (`MarshalJ
 7. `suggestions` — always present (`[]` when empty, never omitted or `null`)
 8. `unresponsive_engines` — debug mode only ([ADR-006](adr/006-unresponsive-engines-debug-only.md)); `[]` when empty in debug mode, omitted otherwise
 
-`corrections` is intentionally excluded in all modes ([ADR-005](adr/005-no-corrections.md)). Optional sub-fields (`result.publishedDate`, `infobox.attributes`, `infobox.urls`, `answer.template`) are omitted when empty.
+`corrections` is intentionally excluded in all modes ([ADR-005](adr/005-no-corrections.md)). Optional sub-fields (`infobox.attributes`, `infobox.urls`, `answer.template`) are omitted when empty; `result.publishedDate` is omitted in JSON only when `nil` (a pointer to `""` still serializes as `""`), while CLI text mode omits both `nil` and `""`.
 
 **CLI text mode:** emits the `=== Web Search Results ===` warning header on success, omits entire empty sections/subsections (`=== Answers ===`, `=== Infoboxes ===`, `Attributes:`, `URLs:`, `=== Results ===`, `Summary:`, `Published date:`, `=== Search Suggestions ===`), and prints `Found N total (showing M) results for '...'` when `number_of_results` exceeds rendered count.
 

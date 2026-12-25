@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-The server exposes a single read-only tool, **`search`**, over MCP stdio (`readOnlyHint: true`, `openWorldHint: true`, `additionalProperties: false`). It proxies queries to SearXNG (`format=json`) and always returns structured JSON.
+The server exposes a single read-only tool, **`search`**, over MCP stdio (`readOnlyHint: true`, `openWorldHint: true`, `additionalProperties: false`). It proxies queries to SearXNG (`format=json`) and returns serialized JSON via `TextContent` (or `IsError: true` text on failure).
 
 For configuration, env-only MCP mode, timeout, retry defaults, GET fallback, and stdin preflight rules, see [INSTALL.md](INSTALL.md). For wire-format field ordering and truncation limits, see [OUTPUT_FORMAT.md](OUTPUT_FORMAT.md).
 
@@ -9,12 +9,12 @@ For configuration, env-only MCP mode, timeout, retry defaults, GET fallback, and
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `query` | string | Yes | — | Search query. Max 500 runes. |
-| `language` | string | No | `""` | Language code (e.g., `en`, `zh-tw`, `ja`). Max 35 runes. Empty/`"auto"` lets SearXNG decide. |
+| `language` | string | No | `""` | Language code (e.g., `en`, `zh-tw`, `ja`). Max 35 runes. Empty or case-insensitive `"auto"` omits the parameter so SearXNG decides. |
 | `safesearch` | integer | No | `0` | `0` Off, `1` Moderate, `2` Strict. |
-| `time_range` | string | No | — | `day`, `month`, or `year`. |
+| `time_range` | string | No | — | `""` (no limit), `day`, `month`, or `year`. |
 | `categories` | string | No | — | Comma-separated categories (e.g., `general`, `it`, `science`, `news`, `map`, `music`, `files`, `social media`). Max 4096 UTF-8 bytes. |
 | `engines` | string | No | — | Comma-separated engine names (e.g., `google,bing,duckduckgo`). Max 4096 UTF-8 bytes. |
-| `pageno` | integer, null | No | `1` | Pagination page number (omitted from request when unset so SearXNG defaults to 1). |
+| `pageno` | integer, null | No | `1` | Pagination page number (`>= 1` when non-`null`; omitted from request when unset/`null` so SearXNG defaults to 1). |
 | `limit` | integer | No | `10` | Max results returned (`1`–`20`). |
 
 ### Example Requests
@@ -95,7 +95,7 @@ The server surfaces three error types: `ValidationError`, `HTMLResponseError`, a
 |-----------|-----------------|
 | Empty/whitespace-only `query` | `Validation error: validation error on "query": search query cannot be only whitespace` |
 | Query control characters | `Validation error: validation error on "query": contains invalid control characters` |
-| Invalid `categories` / `engines` | `Validation error: validation error on "<field>": <reason>` (>4096 bytes, empty CSV item, >50 runes, `/`, or ASCII control char) |
+| Invalid `categories` / `engines` | `Validation error: validation error on "<field>": <reason>` (>4096 bytes, empty CSV item, >50 runes after trimming whitespace, `/` or `\`, or ASCII control char) |
 | Invalid `language` | `Validation error: validation error on "language": must be a valid language code (e.g., en, zh-tw, ja, en-US)` |
 
 ### Search & Transport Errors
@@ -124,7 +124,7 @@ Retries are classified via the `Outcome` enum ([ADR-014](adr/014-retry-outcome-e
 
 | Classification | Conditions |
 |----------------|------------|
-| **Retry** (`OutcomeRetry` / `OutcomeEmptyRetry`) | HTTP `429`, `408`, `5xx` (except `501`); plain transport/network errors; HTTP 200 body read failure (`errResponseReadFailed`); empty response on non-final attempts |
-| **Abort** (`OutcomeAbort` / `OutcomeEmptyExhausted`) | Non-retryable `4xx` (`400`, `403`, `404`, etc.); `501` (deterministic method rejection); `SearXNGError` (except `errResponseReadFailed`) and `HTMLResponseError`; redirect policy errors ([ADR-008](adr/008-same-hostname-redirect.md)); context cancellation/deadline; empty response on final attempt (returns `errSearchEmptyResults`) |
+| **Retry** (`OutcomeRetry` / `OutcomeEmptyRetry`) | HTTP `429`, `408`, `5xx` (except `501`); plain transport/network errors; HTTP 200 body read failure (`errResponseReadFailed`); empty response (`results`, `infoboxes`, `answers`, and `suggestions` all empty) on non-final attempts |
+| **Abort** (`OutcomeAbort` / `OutcomeEmptyExhausted`) | Non-retryable `4xx` (`400`, `403`, `404`, etc.); `501` (deterministic method rejection); `SearXNGError` (except `errResponseReadFailed`) and `HTMLResponseError`; redirect policy errors ([ADR-008](adr/008-same-hostname-redirect.md)); context cancellation/deadline; empty response (all four arrays empty) on final attempt (returns `errSearchEmptyResults`) |
 
 **Backoff:** `delay = min(baseDelay * 2^attempt, maxDelay)`, jittered to `[delay/2, delay]`, then clamped to `[1s, maxDelay]`. Defaults: `baseDelay = 1s`, `maxDelay = 30s`; values below `1s` are rejected at config time.

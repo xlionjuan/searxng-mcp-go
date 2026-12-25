@@ -21,7 +21,7 @@ var defaultUserAgent = "Mozilla/5.0 (X11; Linux x86_64)" +
 	" Chrome/" + defaultChromeVersion + ".0.0.0 Safari/537.36"
 
 // defaultSecChUa is the Sec-Ch-Ua header value, composed from
-// defaultChromeVersion to stay in sync with defaultUserAgent (ADR-015).
+// defaultChromeVersion to stay in sync with defaultUserAgent (see docs/SEARXNG_BOT_DETECTION.md).
 var defaultSecChUa = `"Google Chrome";v="` + defaultChromeVersion +
 	`", "Not.A/Brand";v="8", "Chromium";v="` + defaultChromeVersion + `"`
 

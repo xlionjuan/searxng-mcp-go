@@ -4,16 +4,16 @@ Repo-specific rules beyond standard Git/GitHub practice. Use the `gh` CLI for al
 
 ## Git Identity & Tainted Commits
 
-- Treat all Git config and commit env vars (`user.name`, `user.email`, `GIT_AUTHOR_*`, `GIT_COMMITTER_*`, `EMAIL`) as read-only across every scope unless the human explicitly names the key to change. Use the existing identity with a plain `git commit`. If identity is missing, stop and report.
-- A **tainted commit** is any commit whose author/committer metadata is disputed or known wrong. Never leave one at a branch tip, and never restore, reset, cherry-pick, rebase onto, or copy author values from it. After human confirmation, reapply the patch onto a clean base using the configured identity.
-- Workflows that can commit must use an explicit, reviewed bot/app identity owned by the provider or repo owner—never derived or generic `<tool>@users.noreply.github.com`. For Actions OpenCode runs, see [opencode.md](opencode.md).
+- Treat all Git config and commit env vars (`user.name`, `user.email`, `GIT_AUTHOR_*`, `GIT_COMMITTER_*`, `EMAIL`) as read-only across every scope unless the human explicitly names the key to change. Use the existing identity with a plain `git commit`. If identity is missing, unsafe, wrong, or disputed, stop and report.
+- A **tainted commit** is any commit whose author/committer metadata is disputed or known wrong. Never leave one at a branch tip, and never restore, reset, cherry-pick, rebase onto, or copy author values from it. After human confirmation—and verifying the configured identity is undisputed—reapply the patch onto a clean base using the configured identity.
+- Workflows that can commit must use an explicit, reviewed bot/app identity owned by the provider or repo owner—never derived or generic `<tool>@users.noreply.github.com`. Leave workflows whose commit identity cannot be verified disabled or blocked for human review. For Actions OpenCode runs, see [opencode.md](opencode.md).
 
 ## Pull Requests
 
 - **Create via `gh pr create`**: never stop after pushing a branch or return a `/pull/new/...` URL. Discover the current PR number with `gh pr view --json number --jq '.number'` (fallback: `gh pr list --head <branch> --json number --jq '.[0].number'`); never guess it.
 - **Language & title**: PR titles and bodies must be in English (reply to comments in the user's language). Format titles as `<type>: <sentence-case summary>` without trailing period, where `<type>` is `fix`, `feat`, `docs`, `test`, `ci`, `refactor`, or `chore`. Exclude agent prefixes (`agent:`, `opencode:`, `bot:`), execution status, session IDs, or model names.
 - **Required body sections**: `## Summary`, `## Documentation` (matching doc/ADR updates or why none were needed), `## Tests` (exact commands run), and `## Risks / Follow-up`. Give each closing issue its own `Closes #N` line (combined forms like `Closes #22, #23` close only the first). Omit `/pull/new/` URLs and pasted transcripts.
-- **Existing PR CI policy**: When reviewing or following up on a PR you did not modify, trust green CI on the latest commit and skip re-running local tests. On red or pending CI, inspect `gh pr checks <number>` and `gh run view <run-id> --log-failed` first; re-run locally only if logs are insufficient or reproduction is requested. Record CI evidence (commit SHA + job state).
+- **Existing PR CI policy**: When reviewing or following up on a PR you did not modify, trust green CI on the latest commit and skip re-running local tests. On red or pending CI, inspect `gh pr checks <number>` and `gh run view <run-id> --log-failed` first; re-run locally only if logs are insufficient or reproduction is requested. Record CI evidence (commit SHA + job state). Fix failures caused by your PR before opening/updating it; for pre-existing or environment-specific failures, record the exact command, failure summary, and why it is unrelated.
 - **Docs & ADRs**: Read `GLOSSARY.md` and relevant ADRs in `docs/adr/README.md` before changing behavior. Flag or update any contradicting ADR in the same PR.
 
 ## Issue Triage Labels

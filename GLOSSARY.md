@@ -24,5 +24,5 @@ Domain vocabulary for `searxng-mcp-go`. Use these terms consistently across issu
 2. **"Searcher" vs `SearXNGSearcher`**: Only `SearXNGSearcher` is an exported domain type.
 3. **`NumberOfResults` normalization**: SearXNG may return `0` even when results exist; normalization silently substitutes `len(results)`.
 4. **`corrections` excluded**: SearXNG's spelling-correction array is intentionally dropped in all modes ([ADR-005](docs/adr/005-no-corrections.md)).
-5. **`UnresponsiveEngines` exposure**: Always captured internally, emitted in JSON only in Debug Mode, never printed to CLI stdout.
+5. **`UnresponsiveEngines` exposure**: Always captured internally, never printed to CLI text output; included in debug JSON and logged to stderr in CLI text mode.
 6. **Unknown engines/categories silently ignored by SearXNG**: SearXNG falls back to defaults (`wikipedia` / `general`) with `warnings: []`; this server cannot detect or warn about it.

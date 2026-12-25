@@ -4,8 +4,8 @@ See `justfile` for exact recipe definitions and `docs/MCP_TESTING.md` for test l
 
 ## Verification Gates
 
-- **Run `just verify`** before committing or reporting completion for Go code, Go tests, dependencies, Go-related scripts, or workflows that alter Go setup/tests/lint/release/env. Pure `.md` and non-Go workflow metadata changes are exempt (inspect diff, run `git diff --check`, and parse YAML or run `actionlint`).
-- **Missing `golangci-lint`**: fall back to `go vet ./...`, skip lint variants, and note the gap in the PR body/final response. If a missing tool blocks `just verify`, do not claim full verification.
+- **Run `just verify`** before committing or reporting completion for Go code, Go tests, dependencies, Go-related scripts, or workflows that alter Go setup/tests/lint/release/env. Pure `.md` and non-Go workflow metadata changes are exempt (inspect diff, run `git diff --check`, and parse YAML or run `actionlint`). Coordinating agents must review and verify subagent code changes before committing.
+- **Missing `golangci-lint`**: fall back to `go vet ./...`, skip lint variants, and note the gap in the PR body/final response. If a missing tool blocks `just verify`, do not claim full verification. Fix failures caused by your change before opening/updating a PR; for pre-existing or environment-specific failures, record the exact command, failure summary, and why it is unrelated.
 - **CI-only checks**: live E2E workflows and CodeQL are GitHub Actions checks, not local pre-completion gates.
 - **Exit-code tests**: `e2e_exitcode_test.go` runs in default `go test ./...` (no live server required). `TestMCPExitCode_StdinValidation` and `TestMCPExitCode_SIGINTCancelsInFlightSearch` also match the E2E workflow's `-run 'TestMCP'` filter, while `TestValidationExitCode` runs under `just verify` only.
 
@@ -42,7 +42,7 @@ just test-server-stop
 
 See `justfile` for the other `test-server-*` recipes and `searxng-server-test/searxng` logs at `searxng-server-test/searxng.log` first on connection/timeout failures.
 
-- **Key `apply-settings.py` rationale**: generates a random `secret_key`, enables JSON format, caps `outgoing.max_request_timeout: 5.0` (below the Go client's `8s` default so one slow engine cannot stall the query past client deadline), sets `general.contact_url` (required for engines like Wikipedia/Wikidata/OpenStreetMap to load), enables `yahoo`/`bing`/`ddg definitions`, disables `link_token`, and injects an offline `empty engine` (`dummy` engine in custom `empty` category) for deterministic empty-result E2E tests.
+- **Key `apply-settings.py` rationale**: generates a random `secret_key`, enables JSON format, caps `outgoing.max_request_timeout: 5.0` (below the Go client's `8s` default so one slow engine cannot stall the query past client deadline), sets `general.contact_url` (required for engines like Wikipedia/Wikidata/OpenStreetMap to load), enables `yahoo`/`bing`/`ddg definitions`, and injects an offline `empty engine` (`dummy` engine in custom `empty` category) for deterministic empty-result E2E tests. (Bot-detection bypass relies on default `limiter: false`, not `link_token` edits in `apply-settings.py`.)
 - **Stress testing**: run internal concurrency tests with `go test -tags=stress -race ./...` (no server required) and live-server stress tests with `just test-e2e-stress` (`-tags='e2e stress'`). `.github/workflows/e2e-stress.yml` is manual dispatch only.
 
 ### Pitfalls
