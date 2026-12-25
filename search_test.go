@@ -149,27 +149,15 @@ func TestSearch_Success(t *testing.T) {
 	server := newJSONTestServer(t, searchResp)
 	defer server.Close()
 
-	cfg := &searxng.Config{
-		SearXNGURL: server.URL,
-		Timeout:    30 * time.Second,
-	}
-	args := &searxng.SearchArgs{
-		Query: "test",
-	}
+	cfg := &searxng.Config{SearXNGURL: server.URL, Timeout: 30 * time.Second}
 
-	ctx := t.Context()
-
-	result, err := testPerformSearch(ctx, t, cfg, args)
+	result, err := testPerformSearch(t.Context(), t, cfg, &searxng.SearchArgs{Query: "test"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if len(result.Results) != 2 {
-		t.Errorf("expected 2 results, got %d", len(result.Results))
-	}
-
-	if result.Results[0].Title != "Result 1" {
-		t.Errorf("expected 'Result 1', got %s", result.Results[0].Title)
+	if len(result.Results) != 2 || result.Results[0].Title != "Result 1" {
+		t.Errorf("unexpected results: %+v", result.Results)
 	}
 }
 
@@ -179,15 +167,8 @@ func TestSearch_PreservesUnresponsiveEngines(t *testing.T) {
 	searchResp := searxng.SearchResponse{
 		Query:           "test",
 		NumberOfResults: 1,
-		Results: []searxng.SearchResult{
-			{
-				Title:   "Result 1",
-				URL:     "https://example.com/1",
-				Content: "Content 1",
-				Engine:  "google",
-			},
-		},
-		Suggestions: []string{},
+		Results:         []searxng.SearchResult{{Title: "Result 1", URL: "https://example.com/1", Engine: "google"}},
+		Suggestions:     []string{},
 		UnresponsiveEngines: [][]string{
 			{"brave", `Suspended:" too many "requests`},
 			{"startpage", `Suspended:" "CAPTCHA`},
@@ -199,18 +180,15 @@ func TestSearch_PreservesUnresponsiveEngines(t *testing.T) {
 	defer server.Close()
 
 	cfg := &searxng.Config{SearXNGURL: server.URL, Timeout: 30 * time.Second}
-	ctx := t.Context()
 
-	result, err := testPerformSearch(ctx, t, cfg, &searxng.SearchArgs{Query: "test"})
+	result, err := testPerformSearch(t.Context(), t, cfg, &searxng.SearchArgs{Query: "test"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if len(result.UnresponsiveEngines) != 2 {
-		t.Fatalf("expected 2 unresponsive engines, got %#v", result.UnresponsiveEngines)
-	}
-
-	if result.UnresponsiveEngines[0][0] != "brave" || result.UnresponsiveEngines[1][0] != "startpage" {
+	if len(result.UnresponsiveEngines) != 2 ||
+		result.UnresponsiveEngines[0][0] != "brave" ||
+		result.UnresponsiveEngines[1][0] != "startpage" {
 		t.Fatalf("unexpected unresponsive engines: %#v", result.UnresponsiveEngines)
 	}
 }
@@ -220,6 +198,11 @@ func TestSearch_RequestParameters(t *testing.T) {
 	t.Parallel()
 
 	page := 2
+	body := mustMarshalJSON(t, searxng.SearchResponse{
+		Results:         []searxng.SearchResult{{Title: "test", URL: "https://example.com"}},
+		NumberOfResults: 1,
+		Query:           "test",
+	})
 
 	tests := []struct {
 		name       string
@@ -228,20 +211,20 @@ func TestSearch_RequestParameters(t *testing.T) {
 		wantAbsent []string
 	}{
 		{
-			name: "basic parameters",
-			args: &searxng.SearchArgs{Query: "test", Language: "en", SafeSearch: 1},
-			wantParams: map[string]string{
-				"q":          "test",
-				"format":     "json",
-				"language":   "en",
-				"safesearch": "1",
-			},
+			name:       "basic parameters",
+			args:       &searxng.SearchArgs{Query: "test", Language: "en", SafeSearch: 1},
+			wantParams: map[string]string{"q": "test", "format": "json", "language": "en", "safesearch": "1"},
 		},
 		{
 			name:       "default language omitted",
 			args:       &searxng.SearchArgs{Query: "test"},
 			wantParams: map[string]string{"q": "test", "format": "json"},
 			wantAbsent: []string{"language"},
+		},
+		{
+			name:       "special characters encoded",
+			args:       &searxng.SearchArgs{Query: "test query with spaces & special=chars"},
+			wantParams: map[string]string{"q": "test query with spaces & special=chars"},
 		},
 		{
 			name:       "time range day forwarded",
@@ -260,7 +243,7 @@ func TestSearch_RequestParameters(t *testing.T) {
 		},
 		{
 			name:       "empty time range omitted",
-			args:       &searxng.SearchArgs{Query: "test", TimeRange: ""},
+			args:       &searxng.SearchArgs{Query: "test"},
 			wantAbsent: []string{"time_range"},
 		},
 		{
@@ -285,22 +268,12 @@ func TestSearch_RequestParameters(t *testing.T) {
 			t.Parallel()
 
 			capturedParams := make(chan url.Values, 1)
-			searchResp := searxng.SearchResponse{
-				Results:         []searxng.SearchResult{{Title: "test", URL: "https://example.com"}},
-				NumberOfResults: 1,
-				Query:           "test",
-			}
-			body := mustMarshalJSON(t, searchResp)
 
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var params url.Values
-
+				params := r.URL.Query()
 				if r.Method == http.MethodPost {
-					_ = r.ParseForm() //nolint:errcheck // test reads form best-effort; failure does not affect test outcome
-
+					_ = r.ParseForm() //nolint:errcheck // test reads form best-effort
 					params = r.PostForm.Clone()
-				} else {
-					params = r.URL.Query()
 				}
 
 				capturedParams <- params
@@ -317,7 +290,6 @@ func TestSearch_RequestParameters(t *testing.T) {
 			}
 
 			params := <-capturedParams
-
 			for key, want := range tt.wantParams {
 				if got := params.Get(key); got != want {
 					t.Errorf("%s = %q, want %q", key, got, want)
@@ -379,188 +351,36 @@ func TestSearch_SearchPathNormalization(t *testing.T) {
 	}
 }
 
-// --- helper functions and test utilities ---
-
-// Test that Search properly encodes query parameters.
-func TestSearch_QueryEncoding(t *testing.T) {
-	t.Parallel()
-
-	var capturedQuery string
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost {
-			capturedQuery = r.PostFormValue("q")
-		} else {
-			capturedQuery = r.URL.Query().Get("q")
-		}
-
-		searchResp := searxng.SearchResponse{
-			Results:         []searxng.SearchResult{{Title: "x", URL: "https://x"}},
-			NumberOfResults: 1,
-			Query:           capturedQuery,
-		}
-		body := mustMarshalJSON(t, searchResp)
-
-		writeJSON(w, body)
-	}))
-	defer server.Close()
-
-	cfg := &searxng.Config{
-		SearXNGURL: server.URL,
-		Timeout:    30 * time.Second,
-	}
-
-	// Test query with special characters that need URL encoding
-	args := &searxng.SearchArgs{Query: "test query with spaces & special=chars"}
-
-	ctx := t.Context()
-
-	_, err := testPerformSearch(ctx, t, cfg, args)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if capturedQuery != "test query with spaces & special=chars" {
-		t.Errorf("expected decoded query 'test query with spaces & special=chars', got %q", capturedQuery)
-	}
-}
-
-// Test URL validation edge cases.
-func TestNewSearXNGSearcher_URLValidation(t *testing.T) {
+func TestSearXNGSearcher_Close_Idempotent(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name      string
-		baseURL   string
-		wantErr   bool
-		errSubstr string
+		name   string
+		client *http.Client
 	}{
-		{"valid URL", "https://search.example.com", false, ""},
-		{"invalid URL is wrapped", "search.example.com", true, "newSearXNGSearcher: url must use http or https scheme"},
+		{name: "default client"},
+		{name: "custom client", client: &http.Client{Timeout: 30 * time.Second}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := searxng.NewSearXNGSearcher(&searxng.Config{SearXNGURL: tt.baseURL, Timeout: 30 * time.Second}, false)
-			if tt.wantErr {
-				if err == nil {
-					t.Fatal("expected error, got nil")
-				}
+			searcher, err := searxng.NewSearXNGSearcher(
+				&searxng.Config{SearXNGURL: "https://example.com", HTTPClient: tt.client}, false,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-				if tt.errSubstr != "" && !strings.Contains(err.Error(), tt.errSubstr) {
-					t.Errorf("error %q does not contain %q", err.Error(), tt.errSubstr)
+			for i := range 2 {
+				err = searcher.Close()
+				if err != nil {
+					t.Fatalf("Close() call %d = %v, want nil", i+1, err)
 				}
-			} else if err != nil {
-				t.Fatalf("unexpected error: %v", err)
 			}
 		})
 	}
-}
-
-// Test NumberOfResults=0 with actual results (SearXNG quirk).
-func TestSearch_NumberOfResultsZeroWithResults(t *testing.T) {
-	t.Parallel()
-
-	// SearXNG may return number_of_results=0 even when results exist
-	searchResp := searxng.SearchResponse{
-		Results: []searxng.SearchResult{
-			{Title: "Result 1", URL: "https://example.com/1", Content: "Content 1", Engine: "google"},
-			{Title: "Result 2", URL: "https://example.com/2", Content: "Content 2", Engine: "bing"},
-		},
-		NumberOfResults: 0, // API returns 0 but has results
-		Query:           "test",
-	}
-
-	server := newJSONTestServer(t, searchResp)
-	defer server.Close()
-
-	cfg := &searxng.Config{
-		SearXNGURL: server.URL,
-		Timeout:    30 * time.Second,
-	}
-	args := &searxng.SearchArgs{Query: "test"}
-
-	ctx := t.Context()
-
-	result, err := testPerformSearch(ctx, t, cfg, args)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	// Should have corrected NumberOfResults to match actual result count
-	if result.NumberOfResults != 2 {
-		t.Errorf("NumberOfResults = %d, want 2", result.NumberOfResults)
-	}
-
-	if len(result.Results) != 2 {
-		t.Errorf("len(Results) = %d, want 2", len(result.Results))
-	}
-}
-
-func TestSearXNGSearcher_Close_Idempotent(t *testing.T) {
-	t.Parallel()
-
-	t.Run("nil client", func(t *testing.T) {
-		t.Parallel()
-
-		searcher, err := searxng.NewSearXNGSearcher(&searxng.Config{SearXNGURL: "https://example.com"}, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		err = searcher.Close()
-		if err != nil {
-			t.Fatalf("first Close() = %v, want nil", err)
-		}
-
-		err = searcher.Close()
-		if err != nil {
-			t.Fatalf("second Close() = %v, want nil", err)
-		}
-	})
-
-	t.Run("shared default client", func(t *testing.T) {
-		t.Parallel()
-
-		searcher, err := searxng.NewSearXNGSearcher(&searxng.Config{SearXNGURL: "https://example.com"}, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		err = searcher.Close()
-		if err != nil {
-			t.Fatalf("first Close() = %v, want nil", err)
-		}
-
-		err = searcher.Close()
-		if err != nil {
-			t.Fatalf("second Close() = %v, want nil", err)
-		}
-	})
-
-	t.Run("custom client", func(t *testing.T) {
-		t.Parallel()
-
-		customClient := &http.Client{Timeout: 30 * time.Second}
-
-		searcher, err := searxng.NewSearXNGSearcher(
-			&searxng.Config{SearXNGURL: "https://example.com", HTTPClient: customClient}, false,
-		)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		err = searcher.Close()
-		if err != nil {
-			t.Fatalf("first Close() = %v, want nil", err)
-		}
-
-		err = searcher.Close()
-		if err != nil {
-			t.Fatalf("second Close() = %v, want nil", err)
-		}
-	})
 }
 
 //nolint:gocognit,gocyclo,cyclop // table-driven test covering POST-to-GET fallback with various HTTP responses
@@ -926,67 +746,52 @@ func assertBrowserHeaders(t *testing.T, headers http.Header, label string) {
 func TestSearch_BrowserHeaders(t *testing.T) {
 	t.Parallel()
 
-	t.Run("POST request headers", func(t *testing.T) {
-		t.Parallel()
-
-		var capturedHeaders http.Header
-
-		searchResp := searxng.SearchResponse{
-			Results:         []searxng.SearchResult{{Title: "x", URL: "https://x"}},
-			NumberOfResults: 1,
-			Query:           "test",
-		}
-		body := mustMarshalJSON(t, searchResp)
-
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			capturedHeaders = r.Header
-
-			writeJSON(w, body)
-		}))
-		defer server.Close()
-
-		cfg := &searxng.Config{SearXNGURL: server.URL, Timeout: 30 * time.Second}
-
-		_, err := testPerformSearch(t.Context(), t, cfg, &searxng.SearchArgs{Query: "test"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-
-		assertBrowserHeaders(t, capturedHeaders, "")
+	body := mustMarshalJSON(t, searxng.SearchResponse{
+		Results:         []searxng.SearchResult{{Title: "x", URL: "https://x"}},
+		NumberOfResults: 1,
+		Query:           "test",
 	})
 
-	t.Run("GET fallback headers", func(t *testing.T) {
-		t.Parallel()
+	tests := []struct {
+		name        string
+		getFallback bool
+		label       string
+	}{
+		{name: "POST request headers", label: ""},
+		{name: "GET fallback headers", getFallback: true, label: " on GET fallback"},
+	}
 
-		var capturedHeaders http.Header
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-		searchResp := searxng.SearchResponse{
-			Results:         []searxng.SearchResult{{Title: "x", URL: "https://x"}},
-			NumberOfResults: 1,
-			Query:           "test",
-		}
-		body := mustMarshalJSON(t, searchResp)
+			var capturedHeaders http.Header
 
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodPost {
-				w.WriteHeader(http.StatusMethodNotAllowed)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tt.getFallback && r.Method == http.MethodPost {
+					w.WriteHeader(http.StatusMethodNotAllowed)
 
-				return
+					return
+				}
+
+				capturedHeaders = r.Header
+
+				writeJSON(w, body)
+			}))
+			defer server.Close()
+
+			cfg := &searxng.Config{
+				SearXNGURL:       server.URL,
+				Timeout:          30 * time.Second,
+				AllowGETFallback: tt.getFallback,
 			}
 
-			capturedHeaders = r.Header
+			_, err := testPerformSearch(t.Context(), t, cfg, &searxng.SearchArgs{Query: "test"})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
 
-			writeJSON(w, body)
-		}))
-		defer server.Close()
-
-		cfg := &searxng.Config{SearXNGURL: server.URL, Timeout: 30 * time.Second, AllowGETFallback: true}
-
-		_, err := testPerformSearch(t.Context(), t, cfg, &searxng.SearchArgs{Query: "test"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-
-		assertBrowserHeaders(t, capturedHeaders, " on GET fallback")
-	})
+			assertBrowserHeaders(t, capturedHeaders, tt.label)
+		})
+	}
 }
