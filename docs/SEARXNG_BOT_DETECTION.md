@@ -34,7 +34,7 @@ If the submodule is bumped and a changelog or commit message claims `http_sec_fe
 - After **3 requests within 30 days**, the server starts returning **302 redirects**
 - **This cannot be bypassed with headers alone** — it requires JavaScript execution
 
-Our local test server explicitly disables `link_token` (see `docs/agents/test-server.md`), which is why E2E tests against it succeed without browser-side execution.
+Our local test server relies on SearXNG's default `limiter: false` (see [agents/testing-and-server.md](agents/testing-and-server.md)), which is why E2E tests against it succeed without browser-side execution.
 
 ## MCP Server Implementation
 
@@ -59,6 +59,10 @@ the same function to emulate browser-like headers and pass the limiter filters.
 | `Priority` | `u=0, i` | Camouflage; not validated by any current limiter filter |
 
 The Sec-CH-UA family and `Priority` are not checked by any file under `searxng-server-test/searxng/searx/botdetection/`. They are sent only to look like a real Chrome request and reduce the chance that future filters or downstream proxies flag the request. Keep them as defensive padding unless there is a concrete reason to drop them.
+
+### Chrome Version Update Policy
+
+`defaultChromeVersion` (in `internal/searxng/request.go`) is the single source of truth from which both `defaultUserAgent` and `defaultSecChUa` are derived. Bump it only when there is concrete evidence of limiter blocking—consistent HTTP `429` responses or SearXNG `limiter` logs rejecting requests under known bot-detection patterns. Do not bump speculatively.
 
 ### Accept-Encoding handling
 

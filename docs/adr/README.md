@@ -14,9 +14,7 @@ Index of active ADRs in `docs/adr/`.
 | [009](009-disable-get-fallback-by-default.md) | Disable GET Fallback by Default | Accepted |
 | [010](010-cli-terminal-control-sanitization.md) | Neutralize Terminal Control Sequences in CLI Text Output | Accepted |
 | [011](011-max-content-runes-cli-only.md) | Share `TruncateRunes` Helper; `MaxContentRunes` Is CLI-Only | Accepted |
-| [012](012-close-cancels-inflight-searches.md) | `SearXNGSearcher.Close` Cancels In-Flight Searches | Accepted (amended 2026-07-20, 2026-12-24) |
-| [013](013-paramdef-data-form.md) | ParamDef as Data Form with Per-Consumer Renderers | Accepted (revised 2026-06-12) |
+| [012](012-close-cancels-inflight-searches.md) | `SearXNGSearcher.Close` Cancels In-Flight Searches | Accepted (revised 2026-07-20, amended 2026-12-24) |
 | [014](014-retry-outcome-enum.md) | Retry Outcome Enum | Accepted |
-| [015](015-chrome-version-policy.md) | Chrome Version Extraction and Update Policy | Accepted |
 
-Numbering skips `002`: a placeholder (`002-missing.md`) recording that the number was skipped was removed in commit `8c5e3367`.
+Skipped/removed numbers: `002` (removed placeholder), `013` (pure refactoring record), `015` (Chrome version policy folded into [SEARXNG_BOT_DETECTION.md](../SEARXNG_BOT_DETECTION.md)).

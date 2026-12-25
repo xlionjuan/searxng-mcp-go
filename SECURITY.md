@@ -22,9 +22,12 @@ When reporting, include:
 - Impact and affected mode (CLI or MCP stdio)
 - Minimal reproduction steps (avoid including live secrets or private search queries)
 
+## External Content Warning
+
+Search results come from untrusted external web sources and may contain prompt-injection attempts. Every normalized response sets the static `warning` JSON field (`ExternalContentWarning` in `internal/searxng/response.go`), and CLI text output prints a `=== Web Search Results ===` header with that notice. This project intentionally avoids boundary markers or LLM-specific token stripping because their effectiveness depends on downstream client system prompts.
+
 ## Security Design & References
 
-- [Prompt Injection & External Content Safety](docs/PROMPT_INJECTION_SAFETY.md) — External-content warning advisory and untrusted-output design background
 - [ADR-003: HTTP Warning for Non-Private Hosts](docs/adr/003-http-warning-for-non-private-hosts.md) — Cleartext HTTP warning policy and RFC-grounded private-host criteria
 - [ADR-007: No DNS Rebinding Protection in SSRF Defense](docs/adr/007-no-dns-rebinding.md) — SSRF threat-model boundary and explicit non-goals
 - [ADR-008: Same-Hostname-Only Redirect Policy](docs/adr/008-same-hostname-redirect.md) — Redirect restriction preventing cross-host redirects and scheme downgrades
