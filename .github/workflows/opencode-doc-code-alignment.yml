@@ -123,11 +123,11 @@ jobs:
                - Pay special attention to MCP tool schema, stdin/env behavior, search parameters, output truncation, error handling, debug/config behavior, and SearXNG response handling.
 
             3. Test-to-documentation alignment
-               - Compare root *_test.go, internal/searxng/*_test.go, e2e_*_test.go, and stress tests against docs/MCP_TESTING.md and docs/agents/test-server.md.
+               - Compare root *_test.go, internal/searxng/*_test.go, e2e_*_test.go, and stress tests against docs/MCP_TESTING.md and docs/agents/testing-and-server.md.
                - Flag documented test workflows that no longer match actual commands, build tags, required env vars, warnings, or CI behavior.
 
             4. CI/release/agent workflow alignment
-               - Check .github/workflows/ against AGENTS.md, docs/agents/pull-requests.md, docs/agents/release.md, and docs/agents/issue-tracker.md.
+               - Check .github/workflows/ against AGENTS.md, docs/agents/git-pr-ci.md, and docs/agents/release.md.
                - Verify that documented constraints are reflected in workflows where applicable, including pinned GitHub Actions uses entries with version comments, documented no-tag exceptions for upstream actions without tags/releases, fixed Go version, and env-only MCP stdin mode.
 
             5. Risk and prioritization
@@ -184,7 +184,7 @@ jobs:
             - Before final output, run `git status --short`. If allow_pr is false and the worktree is dirty, restore only changes created during this run if safe; otherwise stop and report the dirty files.
 
             Issue labeling:
-            - Before applying labels, run `gh label list` and follow docs/agents/triage-labels.md.
+            - Before applying labels, run `gh label list` and follow docs/agents/git-pr-ci.md.
             - Every created Issue should receive at least one live topical label unless no available label matches.
             - Use this mapping unless evidence says otherwise:
               - stale documentation, missing documentation, ambiguous documentation, or ADR/domain documentation drift -> `documentation`

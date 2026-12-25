@@ -34,7 +34,7 @@ If the submodule is bumped and a changelog or commit message claims `http_sec_fe
 - After **3 requests within 30 days**, the server starts returning **302 redirects**
 - **This cannot be bypassed with headers alone** — it requires JavaScript execution
 
-Our local test server explicitly disables `link_token` (see `docs/agents/test-server.md`), which is why E2E tests against it succeed without browser-side execution.
+Our local test server explicitly disables `link_token` (see [agents/testing-and-server.md](agents/testing-and-server.md)), which is why E2E tests against it succeed without browser-side execution.
 
 ## MCP Server Implementation
 

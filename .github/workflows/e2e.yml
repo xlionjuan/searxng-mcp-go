@@ -103,7 +103,7 @@ jobs:
       # Live-server assertions live in Go E2E (TestCLISmoke) so they share
       # the WARNING SUMMARY pattern; shell steps are limited to deterministic
       # exit-code checks that do not depend on a live response.
-      # See docs/agents/e2e-tests.md for the hard rule.
+      # See docs/agents/testing-and-server.md for the hard rule.
       - name: E2E test — CLI smoke (with retry)
         env:
           E2E_MCP_BINARY: ./searxng-mcp-go

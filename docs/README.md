@@ -17,5 +17,8 @@ Index of documentation for `searxng-mcp-go`.
 
 ## AI Agent Guides
 
-- [../AGENTS.md](../AGENTS.md) — Top-level repository guide and rules for AI agents
-- [agents/](agents/) — Task-specific guides (verification, PRs, CI, E2E tests, test server, releases, issue triage)
+- [../AGENTS.md](../AGENTS.md) — Top-level repository guide and hard rules for AI agents
+- [agents/testing-and-server.md](agents/testing-and-server.md) — Verification gates, fuzzing policy, E2E boundaries, and local test server
+- [agents/git-pr-ci.md](agents/git-pr-ci.md) — Git identity, tainted commits, PRs, triage labels, CI rules, and code review
+- [agents/opencode.md](agents/opencode.md) — GitHub Actions OpenCode deltas and `/oc` dispatch comment rules
+- [agents/release.md](agents/release.md) — Release workflow, required secrets, version rules, and static build tags
