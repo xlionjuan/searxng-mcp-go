@@ -130,6 +130,33 @@ func TestIsPrivateHost(t *testing.T) {
 		{name: "bracketed IPv4-mapped IPv6 private with port", host: "[::ffff:10.0.0.1]:8080", want: true},
 		{name: "IPv4-mapped IPv6 public", host: "::ffff:8.8.8.8", want: false},
 		{name: "non-RFC suffix with port", host: "printer.local:8080", want: false},
+		// Additional IPv4 private/reserved RFC ranges (RFC 1122, 5737, 6598, 6890, 8190)
+		{name: "0.0.0.0/8 current network", host: "0.0.0.1", want: true},
+		{name: "100.64.0.0/10 CGNAT start", host: "100.64.0.1", want: true},
+		{name: "100.127.255.255 CGNAT end", host: "100.127.255.255", want: true},
+		{name: "169.254.0.0/16 link-local", host: "169.254.1.1", want: true},
+		{name: "192.0.0.0/24 IETF", host: "192.0.0.1", want: true},
+		{name: "192.0.2.0/24 TEST-NET-1", host: "192.0.2.1", want: true},
+		{name: "192.88.99.0/24 relay anycast", host: "192.88.99.1", want: true},
+		{name: "198.18.0.0/15 benchmarking start", host: "198.18.0.1", want: true},
+		{name: "198.19.255.255 benchmarking end", host: "198.19.255.255", want: true},
+		{name: "198.51.100.0/24 TEST-NET-2", host: "198.51.100.1", want: true},
+		{name: "203.0.113.0/24 TEST-NET-3", host: "203.0.113.1", want: true},
+		{name: "224.0.0.0/4 multicast start", host: "224.0.0.1", want: true},
+		{name: "239.255.255.255 multicast end", host: "239.255.255.255", want: true},
+		{name: "255.255.255.255/32 limited broadcast", host: "255.255.255.255", want: true},
+		{name: "172.15.x.x is public", host: "172.15.0.1", want: false},
+		{name: "1.1.1.1 is public", host: "1.1.1.1", want: false},
+		{name: "192.0.1.1 is public", host: "192.0.1.1", want: false},
+		{name: "192.0.3.1 is public", host: "192.0.3.1", want: false},
+		{name: "192.88.98.1 is public", host: "192.88.98.1", want: false},
+		{name: "192.88.100.1 is public", host: "192.88.100.1", want: false},
+		// Additional IPv6 ranges
+		{name: "IPv6 link-local fe81", host: "fe81::1", want: true},
+		{name: "IPv6 unspecified ::", host: "::", want: true},
+		{name: "IPv6 multicast ff02::1", host: "ff02::1", want: true},
+		{name: "IPv6 multicast ff00::", host: "ff00::", want: true},
+		{name: "IPv6 global 2607::", host: "2607:f8b0::1", want: false},
 		// IPv6 zone ID / .localhost spoofing edge cases (ADR-003)
 		{name: "public IPv6 with zone ending in .localhost", host: "2001:db8::1%eth0.localhost", want: false},
 		{
@@ -244,523 +271,190 @@ func TestNewSearXNGSearcher_HTTPWarningZoneID(t *testing.T) {
 	}
 }
 
-func TestIsPrivateIPv4(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		ip   string
-		want bool
-	}{
-		{name: "10.0.0.0/8", ip: "10.0.0.1", want: true},
-		{name: "10.255.255.255", ip: "10.255.255.255", want: true},
-		{name: "172.16.0.0/12 start", ip: "172.16.0.0", want: true},
-		{name: "172.31.255.255/12 end", ip: "172.31.255.255", want: true},
-		{name: "192.168.0.0/16", ip: "192.168.0.1", want: true},
-		{name: "192.168.255.255", ip: "192.168.255.255", want: true},
-		{name: "127.0.0.0/8 loopback", ip: "127.0.0.1", want: true},
-		{name: "127.255.255.255", ip: "127.255.255.255", want: true},
-		// Additional IPv4 private ranges
-		{name: "0.0.0.0/8 current network", ip: "0.0.0.1", want: true},
-		{name: "100.64.0.0/10 CGNAT start", ip: "100.64.0.1", want: true},
-		{name: "100.127.255.255 CGNAT end", ip: "100.127.255.255", want: true},
-		{name: "169.254.0.0/16 link-local", ip: "169.254.1.1", want: true},
-		{name: "192.0.0.0/24 IETF", ip: "192.0.0.1", want: true},
-		{name: "192.0.2.0/24 TEST-NET-1", ip: "192.0.2.1", want: true},
-		{name: "192.88.99.0/24 relay anycast", ip: "192.88.99.1", want: true},
-		{name: "198.18.0.0/15 benchmarking start", ip: "198.18.0.1", want: true},
-		{name: "198.19.255.255 benchmarking end", ip: "198.19.255.255", want: true},
-		{name: "198.51.100.0/24 TEST-NET-2", ip: "198.51.100.1", want: true},
-		{name: "203.0.113.0/24 TEST-NET-3", ip: "203.0.113.1", want: true},
-		{name: "224.0.0.0/4 multicast start", ip: "224.0.0.1", want: true},
-		{name: "239.255.255.255 multicast end", ip: "239.255.255.255", want: true},
-		{name: "255.255.255.255/32 limited broadcast", ip: "255.255.255.255", want: true},
-		// Public IPs that exercise false-return paths
-		{name: "172.15.x.x is public", ip: "172.15.0.1", want: false},
-		{name: "172.32.x.x is public", ip: "172.32.0.1", want: false},
-		{name: "192.167.x.x is public", ip: "192.167.0.1", want: false},
-		{name: "8.8.8.8 is public", ip: "8.8.8.8", want: false},
-		{name: "1.1.1.1 is public", ip: "1.1.1.1", want: false},
-		{name: "192.0.1.1 is public", ip: "192.0.1.1", want: false},
-		{name: "192.0.3.1 is public", ip: "192.0.3.1", want: false},
-		{name: "192.88.98.1 is public", ip: "192.88.98.1", want: false},
-		{name: "192.88.100.1 is public", ip: "192.88.100.1", want: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			if got := isPrivateHost(tt.ip); got != tt.want {
-				t.Fatalf("isPrivateHost(%q) = %v, want %v", tt.ip, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestIsPrivateIPv6(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		ip   string
-		want bool
-	}{
-		{name: "loopback ::1", ip: "::1", want: true},
-		{name: "unique-local fc00::", ip: "fc00::1", want: true},
-		{name: "unique-local fd00::", ip: "fd12:3456:789a::1", want: true},
-		{name: "link-local fe80::", ip: "fe80::1", want: true},
-		{name: "link-local fe81::", ip: "fe81::1", want: true},
-		{name: "unspecified ::", ip: "::", want: true},
-		{name: "multicast ff02::1", ip: "ff02::1", want: true},
-		{name: "multicast ff00::", ip: "ff00::", want: true},
-		{name: "IPv4-mapped loopback", ip: "::ffff:127.0.0.1", want: true},
-		{name: "IPv4-mapped public", ip: "::ffff:8.8.8.8", want: false},
-		{name: "global 2001::", ip: "2001:4860:4860::8888", want: false},
-		{name: "global 2607::", ip: "2607:f8b0::1", want: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			if got := isPrivateHost(tt.ip); got != tt.want {
-				t.Fatalf("isPrivateHost(%q) = %v, want %v", tt.ip, got, tt.want)
-			}
-		})
-	}
-}
-
 // --- enforceSearchRedirectPolicy tests ---
 
-//nolint:gocognit,cyclop,gocyclo,maintidx // table-driven test covers many redirect scenarios
+//nolint:gocognit,gocyclo // table-driven test covers redirect host, scheme, port, and method policy
 func TestEnforceSearchRedirectPolicy(t *testing.T) {
 	t.Parallel()
 
-	t.Run("no redirect when same host", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{URL: mustParseURL(t, "https://search.example.com/search?q=test")}
-		via := []*http.Request{
-			{URL: mustParseURL(t, "https://search.example.com/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err != nil {
-			t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil", err)
-		}
-	})
-
-	t.Run("block redirect to different host", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{URL: mustParseURL(t, "https://evil.com/phishing")}
-		via := []*http.Request{
-			{URL: mustParseURL(t, "https://search.example.com/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err == nil {
-			t.Fatal("enforceSearchRedirectPolicy() = nil, want error")
-		}
-
-		if !strings.Contains(err.Error(), "redirect to different host blocked") {
-			t.Fatalf("error = %q, want redirect to different host blocked", err.Error())
-		}
-	})
-
-	t.Run("block too many redirects", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{URL: mustParseURL(t, "https://search.example.com/result")}
-
-		via := make([]*http.Request, 10)
-		for i := range via {
-			via[i] = &http.Request{URL: mustParseURL(t, "https://search.example.com/step")}
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err == nil {
-			t.Fatal("enforceSearchRedirectPolicy() = nil, want error")
-		}
-
-		if !errors.Is(err, errTooManyRedirects) {
-			t.Fatalf("error = %v, want errTooManyRedirects", err)
-		}
-	})
-
-	t.Run("no via requests passes", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{URL: mustParseURL(t, "https://search.example.com/search?q=test")}
-
-		err := enforceSearchRedirectPolicy(req, nil)
-		if err != nil {
-			t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil", err)
-		}
-	})
-
-	t.Run("allow same host with different letter case", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{URL: mustParseURL(t, "https://search.Example.com/result")}
-		via := []*http.Request{
-			{URL: mustParseURL(t, "https://search.example.com/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err != nil {
-			t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil for case-variant host", err)
-		}
-	})
-
-	t.Run("allow same host differing only in letter case with port", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{URL: mustParseURL(t, "https://Search.Example.COM:8443/result")}
-		via := []*http.Request{
-			{URL: mustParseURL(t, "https://search.example.com:8443/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err != nil {
-			t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil for case-variant host with port", err)
-		}
-	})
-
-	t.Run("block https to http scheme downgrade on same host", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{URL: mustParseURL(t, "http://search.example.com/result")}
-		via := []*http.Request{
-			{URL: mustParseURL(t, "https://search.example.com/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err == nil {
-			t.Fatal("enforceSearchRedirectPolicy() = nil, want error")
-		}
-
-		if !errors.Is(err, errRedirectSchemeDowngrade) {
-			t.Fatalf("error = %v, want errRedirectSchemeDowngrade", err)
-		}
-
-		if !strings.Contains(err.Error(), "https -> http") {
-			t.Fatalf("error = %q, want it to describe the https -> http downgrade", err.Error())
-		}
-	})
-
-	t.Run("block https to http scheme downgrade with case-variant scheme", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{URL: mustParseURL(t, "HTTP://search.example.com/result")}
-		via := []*http.Request{
-			{URL: mustParseURL(t, "HTTPS://search.example.com/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err == nil {
-			t.Fatal("enforceSearchRedirectPolicy() = nil, want error")
-		}
-
-		if !errors.Is(err, errRedirectSchemeDowngrade) {
-			t.Fatalf("error = %v, want errRedirectSchemeDowngrade", err)
-		}
-	})
-
-	t.Run("block https to http scheme downgrade with port", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{URL: mustParseURL(t, "http://search.example.com:8443/result")}
-		via := []*http.Request{
-			{URL: mustParseURL(t, "https://search.example.com:8443/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err == nil {
-			t.Fatal("enforceSearchRedirectPolicy() = nil, want error")
-		}
-
-		if !errors.Is(err, errRedirectSchemeDowngrade) {
-			t.Fatalf("error = %v, want errRedirectSchemeDowngrade", err)
-		}
-	})
-
-	t.Run("allow http to https scheme upgrade on same host", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{URL: mustParseURL(t, "https://search.example.com/result")}
-		via := []*http.Request{
-			{URL: mustParseURL(t, "http://search.example.com/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err != nil {
-			t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil for http -> https upgrade", err)
-		}
-	})
-
-	t.Run("allow http to http same host redirect", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{URL: mustParseURL(t, "http://search.example.com/result")}
-		via := []*http.Request{
-			{URL: mustParseURL(t, "http://search.example.com/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err != nil {
-			t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil for http -> http same host", err)
-		}
-	})
-
-	t.Run("allow https to https same host redirect", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{URL: mustParseURL(t, "https://search.example.com/result")}
-		via := []*http.Request{
-			{URL: mustParseURL(t, "https://search.example.com/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err != nil {
-			t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil for https -> https same host", err)
-		}
-	})
-
-	// --- Default port stripping tests (issue #242) ---
-
-	t.Run("allow :443 to no-port (same host, default port stripped)", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{URL: mustParseURL(t, "https://search.example.com/result")}
-		via := []*http.Request{
-			{URL: mustParseURL(t, "https://search.example.com:443/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err != nil {
-			t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil for :443 → no-port redirect", err)
-		}
-	})
-
-	t.Run("allow no-port to :443 (same host, default port added)", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{URL: mustParseURL(t, "https://search.example.com:443/result")}
-		via := []*http.Request{
-			{URL: mustParseURL(t, "https://search.example.com/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err != nil {
-			t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil for no-port → :443 redirect", err)
-		}
-	})
-
-	t.Run("allow :80 to no-port (same host, default port stripped)", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{URL: mustParseURL(t, "http://search.example.com/result")}
-		via := []*http.Request{
-			{URL: mustParseURL(t, "http://search.example.com:80/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err != nil {
-			t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil for :80 → no-port redirect", err)
-		}
-	})
-
-	t.Run("allow no-port to :80 (same host, default port added)", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{URL: mustParseURL(t, "http://search.example.com:80/result")}
-		via := []*http.Request{
-			{URL: mustParseURL(t, "http://search.example.com/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err != nil {
-			t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil for no-port → :80 redirect", err)
-		}
-	})
-
-	t.Run("allow uppercase HTTPS :443 to no-port (same host, default port stripped)", func(t *testing.T) {
-		t.Parallel()
-
-		// Construct url.URL directly so Scheme retains uppercase letters
-		// (url.Parse lowercases Scheme automatically).
-		req := &http.Request{URL: &url.URL{Scheme: "HTTPS", Host: "search.example.com", Path: "/result"}}
-		via := []*http.Request{
-			{URL: &url.URL{Scheme: "HTTPS", Host: "search.example.com:443", Path: "/search"}},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err != nil {
-			t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil for uppercase HTTPS :443 -> no-port", err)
-		}
-	})
-
-	t.Run("allow uppercase HTTP :80 to no-port (same host, default port stripped)", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{URL: &url.URL{Scheme: "HTTP", Host: "search.example.com", Path: "/result"}}
-		via := []*http.Request{
-			{URL: &url.URL{Scheme: "HTTP", Host: "search.example.com:80", Path: "/search"}},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err != nil {
-			t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil for uppercase HTTP :80 -> no-port", err)
-		}
-	})
-
-	t.Run("non-default port is still considered different from no-port", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{URL: mustParseURL(t, "https://search.example.com/result")}
-		via := []*http.Request{
-			{URL: mustParseURL(t, "https://search.example.com:8080/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err == nil {
-			t.Fatal("enforceSearchRedirectPolicy() = nil, want error for :8080 → no-port redirect")
-		}
-	})
-
-	t.Run("allow IPv6 :443 to no-port (same host, default port stripped)", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{URL: mustParseURL(t, "https://[::1]/search")}
-		via := []*http.Request{
-			{URL: mustParseURL(t, "https://[::1]:443/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err != nil {
-			t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil for IPv6 :443 → no-port redirect", err)
-		}
-	})
-
-	t.Run("allow IPv6 no-port to :443 (same host, default port added)", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{URL: mustParseURL(t, "https://[::1]:443/search")}
-		via := []*http.Request{
-			{URL: mustParseURL(t, "https://[::1]/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err != nil {
-			t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil for IPv6 no-port → :443 redirect", err)
-		}
-	})
-
-	t.Run("block IPv6 cross-host redirect", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{URL: mustParseURL(t, "https://[::2]/search")}
-		via := []*http.Request{
-			{URL: mustParseURL(t, "https://[::1]:443/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err == nil {
-			t.Fatal("enforceSearchRedirectPolicy() = nil, want error for IPv6 cross-host redirect")
-		}
-
-		if !strings.Contains(err.Error(), "redirect to different host blocked") {
-			t.Fatalf("error = %q, want redirect to different host blocked", err.Error())
-		}
-	})
-
-	// --- Method-change redirect tests ---
-
-	t.Run("block POST to GET redirect (301/302/303)", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{Method: http.MethodGet, URL: mustParseURL(t, "https://search.example.com/result")}
-		via := []*http.Request{
-			{Method: http.MethodPost, URL: mustParseURL(t, "https://search.example.com/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err == nil {
-			t.Fatal("enforceSearchRedirectPolicy() = nil, want error for POST -> GET method change")
-		}
-
-		if !errors.Is(err, errRedirectMethodChanged) {
-			t.Fatalf("error = %v, want errRedirectMethodChanged", err)
-		}
-
-		if !strings.Contains(err.Error(), "POST -> GET") {
-			t.Fatalf("error = %q, want it to describe the POST -> GET method change", err.Error())
-		}
-	})
-
-	t.Run("allow POST to POST redirect (307/308 preserves method)", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{Method: http.MethodPost, URL: mustParseURL(t, "https://search.example.com/result")}
-		via := []*http.Request{
-			{Method: http.MethodPost, URL: mustParseURL(t, "https://search.example.com/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err != nil {
-			t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil for POST -> POST method-preserving redirect", err)
-		}
-	})
-
-	t.Run("allow GET to GET redirect (GET fallback scenario)", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{Method: http.MethodGet, URL: mustParseURL(t, "https://search.example.com/result")}
-		via := []*http.Request{
-			{Method: http.MethodGet, URL: mustParseURL(t, "https://search.example.com/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err != nil {
-			t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil for GET -> GET redirect", err)
-		}
-	})
-
-	t.Run("allow redirect when via[0] method is empty (default GET)", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{Method: http.MethodGet, URL: mustParseURL(t, "https://search.example.com/result")}
-		via := []*http.Request{
-			{URL: mustParseURL(t, "https://search.example.com/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err != nil {
-			t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil when via method is unset", err)
-		}
-	})
-
-	t.Run("block POST to GET redirect preserves across scheme downgrade", func(t *testing.T) {
-		t.Parallel()
-
-		req := &http.Request{Method: http.MethodGet, URL: mustParseURL(t, "http://search.example.com/result")}
-		via := []*http.Request{
-			{Method: http.MethodPost, URL: mustParseURL(t, "https://search.example.com/search")},
-		}
-
-		err := enforceSearchRedirectPolicy(req, via)
-		if err == nil {
-			t.Fatal("enforceSearchRedirectPolicy() = nil, want error")
-		}
-
-		// Scheme downgrade is checked before method change, so the error
-		// is errRedirectSchemeDowngrade — the POST body is still protected.
-		if !errors.Is(err, errRedirectSchemeDowngrade) {
-			t.Fatalf("error = %v, want errRedirectSchemeDowngrade (checked before method)", err)
-		}
-	})
+	tests := []struct {
+		name          string
+		reqMethod     string
+		reqURL        string
+		viaMethod     string
+		viaURL        string
+		viaCount      int
+		rawReqURL     *url.URL
+		rawViaURL     *url.URL
+		wantErr       error
+		wantErrSubstr string
+	}{
+		{
+			name: "same host", reqURL: "https://search.example.com/search?q=test",
+			viaURL: "https://search.example.com/search",
+		},
+		{
+			name: "block different host", reqURL: "https://evil.com/phishing",
+			viaURL: "https://search.example.com/search", wantErrSubstr: "redirect to different host blocked",
+		},
+		{
+			name: "block too many redirects", reqURL: "https://search.example.com/result",
+			viaURL: "https://search.example.com/step", viaCount: 10, wantErr: errTooManyRedirects,
+		},
+		{name: "no via requests passes", reqURL: "https://search.example.com/search?q=test"},
+		{
+			name: "allow case-variant host", reqURL: "https://search.Example.com/result",
+			viaURL: "https://search.example.com/search",
+		},
+		{
+			name: "allow case-variant host with port", reqURL: "https://Search.Example.COM:8443/result",
+			viaURL: "https://search.example.com:8443/search",
+		},
+		{
+			name: "block https to http downgrade", reqURL: "http://search.example.com/result",
+			viaURL: "https://search.example.com/search", wantErr: errRedirectSchemeDowngrade,
+			wantErrSubstr: "https -> http",
+		},
+		{
+			name: "block case-variant scheme downgrade", reqURL: "HTTP://search.example.com/result",
+			viaURL: "HTTPS://search.example.com/search", wantErr: errRedirectSchemeDowngrade,
+		},
+		{
+			name: "block scheme downgrade with port", reqURL: "http://search.example.com:8443/result",
+			viaURL: "https://search.example.com:8443/search", wantErr: errRedirectSchemeDowngrade,
+		},
+		{
+			name: "allow http to https upgrade", reqURL: "https://search.example.com/result",
+			viaURL: "http://search.example.com/search",
+		},
+		{
+			name: "allow http to http same host", reqURL: "http://search.example.com/result",
+			viaURL: "http://search.example.com/search",
+		},
+		{
+			name: "allow https to https same host", reqURL: "https://search.example.com/result",
+			viaURL: "https://search.example.com/search",
+		},
+		// Default port stripping (issue #242)
+		{
+			name: "allow :443 to no-port", reqURL: "https://search.example.com/result",
+			viaURL: "https://search.example.com:443/search",
+		},
+		{
+			name: "allow no-port to :443", reqURL: "https://search.example.com:443/result",
+			viaURL: "https://search.example.com/search",
+		},
+		{
+			name: "allow :80 to no-port", reqURL: "http://search.example.com/result",
+			viaURL: "http://search.example.com:80/search",
+		},
+		{
+			name: "allow no-port to :80", reqURL: "http://search.example.com:80/result",
+			viaURL: "http://search.example.com/search",
+		},
+		{
+			name:      "allow uppercase HTTPS :443 to no-port",
+			rawReqURL: &url.URL{Scheme: "HTTPS", Host: "search.example.com", Path: "/result"},
+			rawViaURL: &url.URL{Scheme: "HTTPS", Host: "search.example.com:443", Path: "/search"},
+		},
+		{
+			name:      "allow uppercase HTTP :80 to no-port",
+			rawReqURL: &url.URL{Scheme: "HTTP", Host: "search.example.com", Path: "/result"},
+			rawViaURL: &url.URL{Scheme: "HTTP", Host: "search.example.com:80", Path: "/search"},
+		},
+		{
+			name: "block non-default port mismatch", reqURL: "https://search.example.com/result",
+			viaURL: "https://search.example.com:8080/search", wantErrSubstr: "redirect to different host blocked",
+		},
+		{
+			name: "allow IPv6 :443 to no-port", reqURL: "https://[::1]/search",
+			viaURL: "https://[::1]:443/search",
+		},
+		{
+			name: "allow IPv6 no-port to :443", reqURL: "https://[::1]:443/search",
+			viaURL: "https://[::1]/search",
+		},
+		{
+			name: "block IPv6 cross-host redirect", reqURL: "https://[::2]/search",
+			viaURL: "https://[::1]:443/search", wantErrSubstr: "redirect to different host blocked",
+		},
+		// Method preservation
+		{
+			name: "block POST to GET redirect", reqMethod: http.MethodGet,
+			reqURL: "https://search.example.com/result", viaMethod: http.MethodPost,
+			viaURL: "https://search.example.com/search", wantErr: errRedirectMethodChanged,
+			wantErrSubstr: "POST -> GET",
+		},
+		{
+			name: "allow POST to POST redirect", reqMethod: http.MethodPost,
+			reqURL: "https://search.example.com/result", viaMethod: http.MethodPost,
+			viaURL: "https://search.example.com/search",
+		},
+		{
+			name: "allow GET to GET redirect", reqMethod: http.MethodGet,
+			reqURL: "https://search.example.com/result", viaMethod: http.MethodGet,
+			viaURL: "https://search.example.com/search",
+		},
+		{
+			name: "allow unset via method", reqMethod: http.MethodGet,
+			reqURL: "https://search.example.com/result", viaURL: "https://search.example.com/search",
+		},
+		{
+			name: "scheme downgrade checked before method change", reqMethod: http.MethodGet,
+			reqURL: "http://search.example.com/result", viaMethod: http.MethodPost,
+			viaURL: "https://search.example.com/search", wantErr: errRedirectSchemeDowngrade,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			reqURL := tt.rawReqURL
+			if reqURL == nil {
+				reqURL = mustParseURL(t, tt.reqURL)
+			}
+
+			req := &http.Request{Method: tt.reqMethod, URL: reqURL}
+
+			var via []*http.Request
+
+			if tt.viaURL != "" || tt.rawViaURL != nil {
+				viaURL := tt.rawViaURL
+				if viaURL == nil {
+					viaURL = mustParseURL(t, tt.viaURL)
+				}
+
+				count := max(tt.viaCount, 1)
+				via = make([]*http.Request, count)
+
+				for i := range via {
+					via[i] = &http.Request{Method: tt.viaMethod, URL: viaURL}
+				}
+			}
+
+			err := enforceSearchRedirectPolicy(req, via)
+			if tt.wantErr == nil && tt.wantErrSubstr == "" {
+				if err != nil {
+					t.Fatalf("enforceSearchRedirectPolicy() = %v, want nil", err)
+				}
+
+				return
+			}
+
+			if err == nil {
+				t.Fatalf("enforceSearchRedirectPolicy() = nil, want error (%v / %q)", tt.wantErr, tt.wantErrSubstr)
+			}
+
+			if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
+				t.Fatalf("error = %v, want %v", err, tt.wantErr)
+			}
+
+			if tt.wantErrSubstr != "" && !strings.Contains(err.Error(), tt.wantErrSubstr) {
+				t.Fatalf("error = %q, want substring %q", err.Error(), tt.wantErrSubstr)
+			}
+		})
+	}
 }
 
 func mustParseURL(t *testing.T, raw string) *url.URL {

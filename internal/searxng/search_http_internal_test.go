@@ -102,94 +102,48 @@ func TestSearch_ValidationError(t *testing.T) {
 func TestSearch_Success(t *testing.T) {
 	t.Parallel()
 
-	t.Run("successful search returns result", func(t *testing.T) {
-		t.Parallel()
+	limit2, limit5, pageno1 := 2, 5, 1
 
-		s := newTestSearcher(t, testhelper.RoundTripperFunc(func(_ *http.Request) (*http.Response, error) {
-			return makeJSONResponse(makeSearchResponseJSON(1)), nil
-		}), 0)
+	tests := []struct {
+		name      string
+		args      *SearchArgs
+		numJSON   int
+		wantLen   int
+		wantQuery string
+	}{
+		{name: "basic search", args: &SearchArgs{Query: "test"}, numJSON: 1, wantLen: 1, wantQuery: "test"},
+		{
+			name: "all fields passed through",
+			args: &SearchArgs{
+				Query: "golang testing", Language: "en", SafeSearch: 1, TimeRange: "month",
+				Categories: "general", Engines: "google,bing", Pageno: &pageno1, Limit: &limit5,
+			},
+			numJSON: 3, wantLen: 3, wantQuery: "test",
+		},
+		{
+			name: "results truncated to limit", args: &SearchArgs{Query: "test results", Limit: &limit2},
+			numJSON: 5, wantLen: 2, wantQuery: "test",
+		},
+	}
 
-		result, err := s.Search(t.Context(), &SearchArgs{Query: "test"})
-		if err != nil {
-			t.Fatalf("Search() error = %v, want nil", err)
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-		if result == nil {
-			t.Fatal("Search() result = nil, want non-nil")
+			s := newTestSearcher(t, testhelper.RoundTripperFunc(func(_ *http.Request) (*http.Response, error) {
+				return makeJSONResponse(makeSearchResponseJSON(tt.numJSON)), nil
+			}), 0)
 
-			return
-		}
+			result, err := s.Search(t.Context(), tt.args)
+			if err != nil {
+				t.Fatalf("Search() error = %v, want nil", err)
+			}
 
-		if result.Query != "test" {
-			t.Fatalf("Query = %q, want %q", result.Query, "test")
-		}
-	})
-
-	t.Run("search with args passes through all fields", func(t *testing.T) {
-		t.Parallel()
-
-		limit := 5
-		pageno := 1
-
-		s := newTestSearcher(t, testhelper.RoundTripperFunc(func(_ *http.Request) (*http.Response, error) {
-			return makeJSONResponse(makeSearchResponseJSON(3)), nil
-		}), 0)
-
-		result, err := s.Search(t.Context(), &SearchArgs{
-			Query:      "golang testing",
-			Language:   "en",
-			SafeSearch: 1,
-			TimeRange:  "month",
-			Categories: "general",
-			Engines:    "google,bing",
-			Pageno:     &pageno,
-			Limit:      &limit,
+			if result == nil || result.Query != tt.wantQuery || len(result.Results) != tt.wantLen {
+				t.Fatalf("unexpected result: %+v (want query=%q len=%d)", result, tt.wantQuery, tt.wantLen)
+			}
 		})
-		if err != nil {
-			t.Fatalf("Search() error = %v, want nil", err)
-		}
-
-		if result == nil {
-			t.Fatal("Search() result = nil, want non-nil")
-
-			return
-		}
-
-		if len(result.Results) != 3 {
-			t.Fatalf("len(Results) = %d, want 3", len(result.Results))
-		}
-	})
-}
-
-func TestSearch_SuccessWithResults(t *testing.T) {
-	t.Parallel()
-
-	t.Run("search with results returns limited results", func(t *testing.T) {
-		t.Parallel()
-
-		limit := 2
-		s := newTestSearcher(t, testhelper.RoundTripperFunc(func(_ *http.Request) (*http.Response, error) {
-			return makeJSONResponse(makeSearchResponseJSON(5)), nil
-		}), 0)
-
-		result, err := s.Search(t.Context(), &SearchArgs{
-			Query: "test results",
-			Limit: &limit,
-		})
-		if err != nil {
-			t.Fatalf("Search() error = %v, want nil", err)
-		}
-
-		if result == nil {
-			t.Fatal("Search() result = nil, want non-nil")
-
-			return
-		}
-
-		if len(result.Results) != 2 {
-			t.Fatalf("len(Results) = %d, want 2 (limited)", len(result.Results))
-		}
-	})
+	}
 }
 
 //nolint:gocognit // subtests cover distinct retry, exhaustion, and cancellation branches
@@ -1183,87 +1137,44 @@ func TestSearch_EmptyResponseRetryDoesNotSpin(t *testing.T) {
 func TestSearch_EmptyResponseRetryClosesBodyOnce(t *testing.T) {
 	t.Parallel()
 
-	t.Run("each empty body is closed exactly once across retries", func(t *testing.T) {
-		t.Parallel()
+	for _, tt := range []struct {
+		name       string
+		maxRetries int
+		wantCalls  int
+	}{
+		{name: "each empty body closed once across retries", maxRetries: 2, wantCalls: 3},
+		{name: "zero retries closes body once", maxRetries: 0, wantCalls: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-		var (
-			mu              sync.Mutex
-			totalCloseCalls int
-		)
+			var (
+				mu              sync.Mutex
+				totalCloseCalls int
+			)
 
-		s := newTestSearcher(t, testhelper.RoundTripperFunc(func(_ *http.Request) (*http.Response, error) {
-			body := &closeCounter{
-				ReadCloser: io.NopCloser(strings.NewReader(minimalJSONBody)),
-				mu:         &mu,
-				total:      &totalCloseCalls,
+			s := newTestSearcher(t, testhelper.RoundTripperFunc(func(_ *http.Request) (*http.Response, error) {
+				body := &closeCounter{
+					ReadCloser: io.NopCloser(strings.NewReader(minimalJSONBody)),
+					mu:         &mu,
+					total:      &totalCloseCalls,
+				}
+
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       body,
+				}, nil
+			}), tt.maxRetries)
+
+			result, err := s.Search(t.Context(), &SearchArgs{Query: "test"})
+			if !errors.Is(err, errSearchEmptyResults) || result != nil {
+				t.Fatalf("Search() = (%#v, %v), want (nil, errSearchEmptyResults)", result, err)
 			}
 
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": []string{"application/json"}},
-				Body:       body,
-			}, nil
-		}), 2)
-
-		result, err := s.Search(t.Context(), &SearchArgs{Query: "test"})
-		if err == nil {
-			t.Fatal("Search() error = nil, want empty-results error")
-		}
-
-		if !errors.Is(err, errSearchEmptyResults) {
-			t.Fatalf("Search() error = %v, want errSearchEmptyResults in chain", err)
-		}
-
-		if result != nil {
-			t.Fatalf("Search() result = %#v, want nil", result)
-		}
-
-		// 3 HTTP requests (initial + 2 retries of empty responses).
-		// Without the fix, attempts 0 and 1 each get double-closed
-		// (finishResponse + retry loop), producing 5 total Close calls.
-		// With the fix each body is closed exactly once → 3 calls.
-		if totalCloseCalls != 3 {
-			t.Fatalf("total body Close() calls = %d, want 3 (one per HTTP request)", totalCloseCalls)
-		}
-	})
-
-	t.Run("zero retries closes body once", func(t *testing.T) {
-		t.Parallel()
-
-		var (
-			mu              sync.Mutex
-			totalCloseCalls int
-		)
-
-		s := newTestSearcher(t, testhelper.RoundTripperFunc(func(_ *http.Request) (*http.Response, error) {
-			body := &closeCounter{
-				ReadCloser: io.NopCloser(strings.NewReader(minimalJSONBody)),
-				mu:         &mu,
-				total:      &totalCloseCalls,
+			if totalCloseCalls != tt.wantCalls {
+				t.Fatalf("total body Close() calls = %d, want %d", totalCloseCalls, tt.wantCalls)
 			}
-
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": []string{"application/json"}},
-				Body:       body,
-			}, nil
-		}), 0)
-
-		result, err := s.Search(t.Context(), &SearchArgs{Query: "test"})
-		if err == nil {
-			t.Fatal("Search() error = nil, want empty-results error")
-		}
-
-		if !errors.Is(err, errSearchEmptyResults) {
-			t.Fatalf("Search() error = %v, want errSearchEmptyResults in chain", err)
-		}
-
-		if result != nil {
-			t.Fatalf("Search() result = %#v, want nil", result)
-		}
-
-		if totalCloseCalls != 1 {
-			t.Fatalf("total body Close() calls = %d, want 1", totalCloseCalls)
-		}
-	})
+		})
+	}
 }

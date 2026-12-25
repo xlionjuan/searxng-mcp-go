@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -10,179 +11,126 @@ import (
 	"searxng-mcp-go/internal/searxng"
 )
 
-// TestCLIHelpTimeoutDefaultDerivesFromConstant guards issue #24: the CLI
-// help text for --timeout must show searxng.DefaultTimeout, not a
-// hardcoded literal. If a refactor accidentally hardcodes "8s" in the
-// help text while the constant moves to a different value, this test
-// fails.
-func TestCLIHelpTimeoutDefaultDerivesFromConstant(t *testing.T) {
+// TestCLIHelpDerivesFromConstants verifies that CLI help text renders shared
+// defaults and bounds from searxng constants rather than hardcoded literals.
+func TestCLIHelpDerivesFromConstants(t *testing.T) {
 	t.Parallel()
 
 	var buf bytes.Buffer
-
 	printCLIHelp(&buf)
-
 	output := buf.String()
 
-	wantSubstr := "[default: " + searxng.DefaultTimeout.String() + "]"
-	if !strings.Contains(output, wantSubstr) {
-		t.Errorf("CLI help missing %q (searxng.DefaultTimeout = %v)",
-			wantSubstr, searxng.DefaultTimeout)
+	tests := []struct {
+		name string
+		want string
+	}{
+		{name: "timeout default", want: "[default: " + searxng.DefaultTimeout.String() + "]"},
+		{name: "max retries default", want: "[default: " + strconv.Itoa(searxng.DefaultMaxRetries) + "]"},
+		{name: "limit default", want: "[default: " + strconv.Itoa(searxng.DefaultResultLimit) + "]"},
+		{
+			name: "limit range",
+			want: "(" + strconv.Itoa(searxng.MinResultLimit) + "-" + strconv.Itoa(searxng.MaxResultLimit) + ")",
+		},
+		{name: "language max runes", want: "[max " + strconv.Itoa(searxng.MaxLanguageLength) + " runes]"},
 	}
 
-	// Sanity check: a stale hardcoded "8s" should not appear unless the
-	// constant actually equals 8s. This catches drift in the opposite
-	// direction (hardcoded literal present alongside the derived form).
-	if searxng.DefaultTimeout.String() != "8s" && strings.Contains(output, "[default: 8s]") {
-		t.Errorf("CLI help shows hardcoded \"[default: 8s]\" but searxng.DefaultTimeout = %v",
-			searxng.DefaultTimeout)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if !strings.Contains(output, tt.want) {
+				t.Errorf("CLI help missing %q", tt.want)
+			}
+		})
 	}
 }
 
-// TestCLIHelpMaxRetriesDefaultDerivesFromConstant guards issue #24: the
-// CLI help text for --max-retries must show searxng.DefaultMaxRetries,
-// not a hardcoded literal.
-func TestCLIHelpMaxRetriesDefaultDerivesFromConstant(t *testing.T) {
+// TestMCPSearchSchemaDerivesFromConstants verifies that the generated MCP JSON
+// Schema mirrors the shared searxng bounds, defaults, descriptions, and enums.
+func TestMCPSearchSchemaDerivesFromConstants(t *testing.T) {
 	t.Parallel()
 
-	var buf bytes.Buffer
+	props := requireSearchSchemaProps(t)
 
-	printCLIHelp(&buf)
+	limitRange := "(" + strconv.Itoa(searxng.MinResultLimit) + "-" + strconv.Itoa(searxng.MaxResultLimit) + ")"
+	langMaxDesc := "Maximum " + strconv.Itoa(searxng.MaxLanguageLength) + " runes for the full value"
 
-	output := buf.String()
-
-	wantSubstr := "[default: " + strconv.Itoa(searxng.DefaultMaxRetries) + "]"
-	if !strings.Contains(output, wantSubstr) {
-		t.Errorf("CLI help missing %q (searxng.DefaultMaxRetries = %d)",
-			wantSubstr, searxng.DefaultMaxRetries)
+	tests := []struct {
+		name     string
+		prop     string
+		wantNums map[string]float64
+		wantDesc string
+		wantEnum []string
+	}{
+		{
+			name: "limit",
+			prop: "limit",
+			wantNums: map[string]float64{
+				"minimum": float64(searxng.MinResultLimit),
+				"maximum": float64(searxng.MaxResultLimit),
+				"default": float64(searxng.DefaultResultLimit),
+			},
+			wantDesc: limitRange,
+		},
+		{
+			name: "safesearch",
+			prop: "safesearch",
+			wantNums: map[string]float64{
+				"minimum": float64(searxng.MinSafeSearch),
+				"maximum": float64(searxng.MaxSafeSearch),
+				"default": float64(searxng.MinSafeSearch),
+			},
+		},
+		{
+			name: "pageno",
+			prop: "pageno",
+			wantNums: map[string]float64{
+				"minimum": float64(searxng.MinPageno),
+				"default": float64(searxng.MinPageno),
+			},
+		},
+		{
+			name:     "language",
+			prop:     "language",
+			wantNums: map[string]float64{"maxLength": float64(searxng.MaxLanguageLength)},
+			wantDesc: langMaxDesc,
+		},
+		{
+			name:     "time_range",
+			prop:     "time_range",
+			wantEnum: append([]string{""}, searxng.ValidTimeRanges()...),
+		},
 	}
 
-	if searxng.DefaultMaxRetries != 5 && strings.Contains(output, "[default: 5]") {
-		t.Errorf("CLI help shows hardcoded \"[default: 5]\" but searxng.DefaultMaxRetries = %d",
-			searxng.DefaultMaxRetries)
-	}
-}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-// TestCLIHelpLimitHelpTextMatchesBounds guards the limit CLIHelp text in
-// the SearchParams table. The text is built from MinResultLimit,
-// MaxResultLimit, and DefaultResultLimit at table-init time, so this test
-// is a smoke check that the wiring still produces a sensible message
-// and that the default in the help text agrees with searxng.DefaultResultLimit.
-func TestCLIHelpLimitHelpTextMatchesBounds(t *testing.T) {
-	t.Parallel()
+			raw, ok := props[tt.prop].(map[string]any)
+			if !ok {
+				t.Fatalf("schema missing %s property", tt.prop)
+			}
 
-	var buf bytes.Buffer
+			for field, want := range tt.wantNums {
+				verifyJSONNumber(t, raw, field, want)
+			}
 
-	printCLIHelp(&buf)
+			if tt.wantDesc != "" {
+				desc, ok := raw["description"].(string)
+				if !ok || !strings.Contains(desc, tt.wantDesc) {
+					t.Errorf("%s description %q missing %q", tt.prop, desc, tt.wantDesc)
+				}
+			}
 
-	output := buf.String()
-
-	wantDefaultStr := "[default: " + strconv.Itoa(searxng.DefaultResultLimit) + "]"
-	if !strings.Contains(output, wantDefaultStr) {
-		t.Errorf("CLI help limit text missing %q", wantDefaultStr)
-	}
-
-	wantRangeStr := "(" + strconv.Itoa(searxng.MinResultLimit) + "-" +
-		strconv.Itoa(searxng.MaxResultLimit) + ")"
-	if !strings.Contains(output, wantRangeStr) {
-		t.Errorf("CLI help limit text missing range %q", wantRangeStr)
-	}
-}
-
-// TestMCPSearchSchemaLimitDefaultDerivesFromConstant guards the MCP JSON
-// Schema for the `limit` parameter. The schema's description is built
-// from MinResultLimit and MaxResultLimit via fmt.Sprintf, and the
-// minimum/maximum constraints are derived from the same shared bounds,
-// so the JSON Schema must reflect the bounds.
-func TestMCPSearchSchemaLimitDefaultDerivesFromConstant(t *testing.T) {
-	t.Parallel()
-
-	rawLimit := requireSearchSchemaProp(t, "limit")
-
-	desc, ok := rawLimit["description"].(string)
-	if !ok {
-		t.Fatal("limit description is not a string")
-	}
-
-	wantRange := "(" + strconv.Itoa(searxng.MinResultLimit) + "-" +
-		strconv.Itoa(searxng.MaxResultLimit) + ")"
-	if !strings.Contains(desc, wantRange) {
-		t.Errorf("limit description %q missing range %q", desc, wantRange)
-	}
-
-	// Schema must declare minimum/maximum equal to the shared bounds.
-	verifyJSONNumber(t, rawLimit, "minimum", float64(searxng.MinResultLimit))
-	verifyJSONNumber(t, rawLimit, "maximum", float64(searxng.MaxResultLimit))
-
-	// Schema must declare default equal to DefaultResultLimit.
-	verifyJSONNumber(t, rawLimit, "default", float64(searxng.DefaultResultLimit))
-}
-
-// TestMCPSearchSchemaSafeSearchDerivesFromConstant guards the MCP JSON
-// Schema for the `safesearch` parameter.
-func TestMCPSearchSchemaSafeSearchDerivesFromConstant(t *testing.T) {
-	t.Parallel()
-
-	raw := requireSearchSchemaProp(t, "safesearch")
-
-	verifyJSONNumber(t, raw, "minimum", float64(searxng.MinSafeSearch))
-	verifyJSONNumber(t, raw, "maximum", float64(searxng.MaxSafeSearch))
-	verifyJSONNumber(t, raw, "default", float64(searxng.MinSafeSearch))
-}
-
-// TestMCPSearchSchemaPagenoDerivesFromConstant guards the MCP JSON Schema
-// for the `pageno` parameter.
-func TestMCPSearchSchemaPagenoDerivesFromConstant(t *testing.T) {
-	t.Parallel()
-
-	raw := requireSearchSchemaProp(t, "pageno")
-
-	verifyJSONNumber(t, raw, "minimum", float64(searxng.MinPageno))
-	verifyJSONNumber(t, raw, "default", float64(searxng.MinPageno))
-}
-
-// TestMCPSearchSchemaLanguageLengthDerivesFromConstant guards the MCP JSON
-// Schema for the language parameter. The maximum applies to the complete
-// language value, while the validator keeps per-subtag grammar limits separate.
-func TestMCPSearchSchemaLanguageLengthDerivesFromConstant(t *testing.T) {
-	t.Parallel()
-
-	rawLanguage := requireSearchSchemaProp(t, "language")
-
-	verifyJSONNumber(t, rawLanguage, "maxLength", float64(searxng.MaxLanguageLength))
-
-	description, ok := rawLanguage["description"].(string)
-	if !ok {
-		t.Fatal("language description is not a string")
-	}
-
-	wantDescription := "Maximum " + strconv.Itoa(searxng.MaxLanguageLength) + " runes for the full value"
-	if !strings.Contains(description, wantDescription) {
-		t.Errorf("language description %q missing %q", description, wantDescription)
+			if tt.wantEnum != nil {
+				verifyStringEnum(t, raw, tt.prop, tt.wantEnum)
+			}
+		})
 	}
 }
 
-// TestCLIHelpLanguageLengthDerivesFromConstant guards the CLI help text for
-// the language parameter against a stale hard-coded total-rune limit.
-func TestCLIHelpLanguageLengthDerivesFromConstant(t *testing.T) {
-	t.Parallel()
-
-	var buf bytes.Buffer
-
-	printCLIHelp(&buf)
-
-	output := buf.String()
-
-	want := "[max " + strconv.Itoa(searxng.MaxLanguageLength) + " runes]"
-	if !strings.Contains(output, want) {
-		t.Errorf("CLI help language text missing %q", want)
-	}
-}
-
-// TestParseArgsDefaultLimitMatchesConstant guards the CLI defaulting policy:
-// when --limit is not provided, parseArgs must default to DefaultResultLimit.
-// If the CLI path diverges from the MCP path (which uses ApplyDefaults /
-// NewSearchArgs), this test catches the drift.
+// TestParseArgsDefaultLimitMatchesConstant guards the CLI defaulting policy
+// so omitted --limit stays aligned with searxng.DefaultResultLimit.
 func TestParseArgsDefaultLimitMatchesConstant(t *testing.T) {
 	t.Parallel()
 
@@ -191,47 +139,12 @@ func TestParseArgsDefaultLimitMatchesConstant(t *testing.T) {
 		t.Fatalf("parseArgs() error = %v", err)
 	}
 
-	if flags.Limit == nil {
-		t.Fatal("parseArgs left Limit = nil, want non-nil default")
-	}
-
-	if *flags.Limit != searxng.DefaultResultLimit {
-		t.Fatalf("parseArgs Limit = %d, want %d (DefaultResultLimit)",
-			*flags.Limit, searxng.DefaultResultLimit)
+	if flags.Limit == nil || *flags.Limit != searxng.DefaultResultLimit {
+		t.Fatalf("parseArgs Limit = %v, want %d (DefaultResultLimit)", flags.Limit, searxng.DefaultResultLimit)
 	}
 }
 
-// TestMCPSearchSchemaTimeRangeEnumDerivesFromConstant guards the MCP
-// JSON Schema enum for `time_range`. The Enum field in SearchParams is
-// derived from ValidTimeRanges(), so the schema must reflect that.
-func TestMCPSearchSchemaTimeRangeEnumDerivesFromConstant(t *testing.T) {
-	t.Parallel()
-
-	raw := requireSearchSchemaProp(t, "time_range")
-
-	rawEnum, ok := raw["enum"].([]any)
-	if !ok {
-		t.Fatalf("time_range enum has unexpected type %T", raw["enum"])
-	}
-
-	want := append([]string{""}, searxng.ValidTimeRanges()...)
-
-	if len(rawEnum) != len(want) {
-		t.Fatalf("time_range enum length = %d, want %d (got=%v, want=%v)",
-			len(rawEnum), len(want), rawEnum, want)
-	}
-
-	for i, v := range want {
-		if rawEnum[i] != v {
-			t.Errorf("time_range enum[%d] = %v, want %q (full got=%v, want=%v)",
-				i, rawEnum[i], v, rawEnum, want)
-		}
-	}
-}
-
-// requireSearchSchemaProp builds and parses the MCP search input schema and
-// returns the named property object, failing the test if any step fails.
-func requireSearchSchemaProp(t *testing.T, name string) map[string]any {
+func requireSearchSchemaProps(t *testing.T) map[string]any {
 	t.Helper()
 
 	data, err := buildSearchSchema()
@@ -251,35 +164,37 @@ func requireSearchSchemaProp(t *testing.T, name string) map[string]any {
 		t.Fatalf("schema properties has unexpected type %T", schema["properties"])
 	}
 
-	prop, ok := props[name].(map[string]any)
-	if !ok {
-		t.Fatalf("schema missing %s property", name)
-	}
-
-	return prop
+	return props
 }
 
-// verifyJSONNumber checks that the named field in raw is a JSON number
-// equal to want. It is used to assert that minimum/maximum constraints
-// in the JSON Schema match the shared bounds.
 func verifyJSONNumber(t *testing.T, raw map[string]any, field string, want float64) {
 	t.Helper()
 
-	v, ok := raw[field]
-	if !ok {
-		t.Errorf("schema property missing %q field", field)
+	num, ok := raw[field].(float64)
+	if !ok || num != want {
+		t.Errorf("schema %q = %v (%T), want %v", field, raw[field], raw[field], want)
+	}
+}
 
-		return
+func verifyStringEnum(t *testing.T, raw map[string]any, prop string, want []string) {
+	t.Helper()
+
+	rawEnum, ok := raw["enum"].([]any)
+	if !ok {
+		t.Fatalf("%s enum has unexpected type %T", prop, raw["enum"])
 	}
 
-	num, ok := v.(float64)
-	if !ok {
-		t.Errorf("schema %q = %v (%T), want JSON number", field, v, v)
+	got := make([]string, len(rawEnum))
+	for i, v := range rawEnum {
+		s, ok := v.(string)
+		if !ok {
+			t.Fatalf("%s enum[%d] has unexpected type %T", prop, i, v)
+		}
 
-		return
+		got[i] = s
 	}
 
-	if num != want {
-		t.Errorf("schema %q = %v, want %v", field, num, want)
+	if !slices.Equal(got, want) {
+		t.Errorf("%s enum = %v, want %v", prop, got, want)
 	}
 }

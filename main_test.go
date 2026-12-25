@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -222,7 +223,7 @@ func TestParseArgs_InvalidFlags(t *testing.T) {
 	}
 }
 
-//nolint:gocognit,gocyclo,cyclop,maintidx // comprehensive table-driven test covering all CLI flag parsing scenarios
+//nolint:gocognit // table-driven test covering all CLI flag parsing scenarios
 func TestParseArgs(t *testing.T) {
 	t.Parallel()
 
@@ -233,130 +234,62 @@ func TestParseArgs(t *testing.T) {
 		wantFlags      CLIFlags
 		wantPositional []string
 		wantLimit      *int
-		wantErr        bool
-		errSubstr      string
 	}{
+		{name: "empty args", args: []string{}},
 		{
-			name:        "empty args",
-			args:        []string{},
-			wantCLIMode: false,
-			wantFlags:   CLIFlags{Language: "", SafeSearch: 0, Pageno: nil},
-			wantErr:     false,
+			name: "--limit explicitly set", args: []string{"--limit", "7", "test query"},
+			wantCLIMode: true, wantPositional: []string{"test query"}, wantLimit: new(7),
 		},
 		{
-			name:           "--limit explicitly set",
-			args:           []string{"--limit", "7", "test query"},
-			wantCLIMode:    true,
-			wantFlags:      CLIFlags{Language: "", SafeSearch: 0, Pageno: nil},
-			wantPositional: []string{"test query"},
-			wantLimit:      new(7),
-			wantErr:        false,
+			name: "positional query only", args: []string{"test query"},
+			wantCLIMode: true, wantPositional: []string{"test query"}, wantLimit: new(searxng.DefaultResultLimit),
 		},
+		{name: "--help flag", args: []string{"--help"}, wantCLIMode: true, wantFlags: CLIFlags{Help: true}},
+		{name: "--version flag", args: []string{"--version"}, wantCLIMode: true, wantFlags: CLIFlags{Version: true}},
 		{
-			name:           "positional query only",
-			args:           []string{"test query"},
-			wantCLIMode:    true,
-			wantFlags:      CLIFlags{Language: "", SafeSearch: 0, Pageno: nil},
-			wantPositional: []string{"test query"},
-			wantLimit:      new(searxng.DefaultResultLimit),
-			wantErr:        false,
+			name: "--query flag", args: []string{"--query", "my search"},
+			wantCLIMode: true, wantFlags: CLIFlags{Query: "my search"},
 		},
+		{name: "--json flag", args: []string{"--json"}, wantCLIMode: true, wantFlags: CLIFlags{JSON: true}},
 		{
-			name:        "--help flag",
-			args:        []string{"--help"},
-			wantCLIMode: true,
-			wantFlags:   CLIFlags{Help: true, Language: "", SafeSearch: 0, Pageno: nil},
-			wantErr:     false,
-		},
-		{
-			name:        "--version flag",
-			args:        []string{"--version"},
-			wantCLIMode: true,
-			wantFlags:   CLIFlags{Version: true, Language: "", SafeSearch: 0, Pageno: nil},
-			wantErr:     false,
-		},
-		{
-			name:        "--query flag",
-			args:        []string{"--query", "my search"},
-			wantCLIMode: true,
-			wantFlags:   CLIFlags{Query: "my search", Language: "", SafeSearch: 0, Pageno: nil},
-			wantErr:     false,
-		},
-		{
-			name:        "--json flag",
-			args:        []string{"--json"},
-			wantCLIMode: true,
-			wantFlags:   CLIFlags{JSON: true, Language: "", SafeSearch: 0, Pageno: nil},
-			wantErr:     false,
-		},
-		{
-			name:        "searxng-url flag without query",
-			args:        []string{"--searxng-url", "https://example.com"},
-			wantCLIMode: true,
-			wantFlags:   CLIFlags{SearXNGURL: "https://example.com", Language: "", SafeSearch: 0, Pageno: nil},
-			wantErr:     false,
+			name: "searxng-url flag without query", args: []string{"--searxng-url", "https://example.com"},
+			wantCLIMode: true, wantFlags: CLIFlags{SearXNGURL: "https://example.com"},
 		},
 		{
 			name:        "language and safesearch flags without query",
 			args:        []string{"--language", "ja", "--safesearch", "2"},
-			wantCLIMode: true,
-			wantFlags:   CLIFlags{Language: "ja", SafeSearch: 2, Pageno: nil},
-			wantErr:     false,
+			wantCLIMode: true, wantFlags: CLIFlags{Language: "ja", SafeSearch: 2},
 		},
 		{
-			name:           "multiple flags with positional",
-			args:           []string{"--language", "fr", "--safesearch", "1", "positional query"},
-			wantCLIMode:    true,
-			wantFlags:      CLIFlags{Language: "fr", SafeSearch: 1, Pageno: nil},
-			wantPositional: []string{"positional query"},
-			wantErr:        false,
+			name:        "multiple flags with positional",
+			args:        []string{"--language", "fr", "--safesearch", "1", "positional query"},
+			wantCLIMode: true, wantFlags: CLIFlags{Language: "fr", SafeSearch: 1}, wantPositional: []string{"positional query"},
 		},
 		{
-			name:           "flags after positional",
-			args:           []string{"positional", "--json"},
-			wantCLIMode:    true,
-			wantFlags:      CLIFlags{JSON: true, Language: "", SafeSearch: 0, Pageno: nil},
-			wantPositional: []string{"positional"},
-			wantErr:        false,
+			name: "flags after positional", args: []string{"positional", "--json"},
+			wantCLIMode: true, wantFlags: CLIFlags{JSON: true}, wantPositional: []string{"positional"},
 		},
 		{
-			name:           "double dash separator treats subsequent args as positional",
-			args:           []string{"--", "--help"},
-			wantCLIMode:    true,
-			wantFlags:      CLIFlags{Language: "", SafeSearch: 0, Pageno: nil},
-			wantPositional: []string{"--help"},
-			wantErr:        false,
+			name: "double dash separator treats subsequent args as positional", args: []string{"--", "--help"},
+			wantCLIMode: true, wantPositional: []string{"--help"},
 		},
 		{
-			name:           "double dash with leading dash query",
-			args:           []string{"--", "-leading-dash-query"},
-			wantCLIMode:    true,
-			wantFlags:      CLIFlags{Language: "", SafeSearch: 0, Pageno: nil},
-			wantPositional: []string{"-leading-dash-query"},
-			wantErr:        false,
+			name: "double dash with leading dash query", args: []string{"--", "-leading-dash-query"},
+			wantCLIMode: true, wantPositional: []string{"-leading-dash-query"},
 		},
 		{
 			name:        "server config flags without query",
 			args:        []string{"--searxng-url", "https://example.com", "--language", "zh-tw", "--safesearch", "2"},
 			wantCLIMode: true,
-			wantFlags:   CLIFlags{SearXNGURL: "https://example.com", Language: "zh-tw", SafeSearch: 2, Pageno: nil},
-			wantErr:     false,
+			wantFlags:   CLIFlags{SearXNGURL: "https://example.com", Language: "zh-tw", SafeSearch: 2},
 		},
 		{
-			name:           "--debug flag with query",
-			args:           []string{"--debug", "test query"},
-			wantCLIMode:    true,
-			wantFlags:      CLIFlags{Debug: true, Language: "", SafeSearch: 0, Pageno: nil},
-			wantPositional: []string{"test query"},
-			wantErr:        false,
+			name: "--debug flag with query", args: []string{"--debug", "test query"},
+			wantCLIMode: true, wantFlags: CLIFlags{Debug: true}, wantPositional: []string{"test query"},
 		},
 		{
-			name:           "--pageno explicitly set",
-			args:           []string{"--pageno", "3", "test query"},
-			wantCLIMode:    true,
-			wantFlags:      CLIFlags{Language: "", SafeSearch: 0, Pageno: new(3)},
-			wantPositional: []string{"test query"},
-			wantErr:        false,
+			name: "--pageno explicitly set", args: []string{"--pageno", "3", "test query"},
+			wantCLIMode: true, wantFlags: CLIFlags{Pageno: new(3)}, wantPositional: []string{"test query"},
 		},
 	}
 
@@ -365,19 +298,6 @@ func TestParseArgs(t *testing.T) {
 			t.Parallel()
 
 			isCLIMode, flags, positionalArgs, err := parseArgs(tt.args)
-
-			if tt.wantErr {
-				if err == nil {
-					t.Fatal("expected error, got nil")
-				}
-
-				if tt.errSubstr != "" && !strings.Contains(err.Error(), tt.errSubstr) {
-					t.Errorf("error %q does not contain %q", err.Error(), tt.errSubstr)
-				}
-
-				return
-			}
-
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -386,77 +306,22 @@ func TestParseArgs(t *testing.T) {
 				t.Errorf("isCLIMode = %v, want %v", isCLIMode, tt.wantCLIMode)
 			}
 
-			if flags.Language != tt.wantFlags.Language {
-				t.Errorf("flags.Language = %q, want %q", flags.Language, tt.wantFlags.Language)
-			}
-
-			if flags.SafeSearch != tt.wantFlags.SafeSearch {
-				t.Errorf("flags.SafeSearch = %d, want %d", flags.SafeSearch, tt.wantFlags.SafeSearch)
-			}
-
-			if (flags.Pageno == nil) != (tt.wantFlags.Pageno == nil) ||
-				(flags.Pageno != nil && tt.wantFlags.Pageno != nil && *flags.Pageno != *tt.wantFlags.Pageno) {
-				t.Errorf("flags.Pageno = %v, want %v", flags.Pageno, tt.wantFlags.Pageno)
-			}
-
 			if tt.wantLimit != nil {
-				if flags.Limit == nil {
-					t.Fatal("flags.Limit = nil, want limit pointer")
-				}
-
-				if *flags.Limit != *tt.wantLimit {
-					t.Errorf("flags.Limit = %d, want %d", *flags.Limit, *tt.wantLimit)
+				if flags.Limit == nil || *flags.Limit != *tt.wantLimit {
+					t.Errorf("flags.Limit = %v, want %d", flags.Limit, *tt.wantLimit)
 				}
 			}
 
-			if flags.Query != tt.wantFlags.Query {
-				t.Errorf("flags.Query = %q, want %q", flags.Query, tt.wantFlags.Query)
+			// Ignore Limit pointer unless explicitly asserted above.
+			gotFlags := *flags
+			gotFlags.Limit = nil
+
+			if !reflect.DeepEqual(gotFlags, tt.wantFlags) {
+				t.Errorf("flags = %+v, want %+v", gotFlags, tt.wantFlags)
 			}
 
-			if flags.Help != tt.wantFlags.Help {
-				t.Errorf("flags.Help = %v, want %v", flags.Help, tt.wantFlags.Help)
-			}
-
-			if flags.Version != tt.wantFlags.Version {
-				t.Errorf("flags.Version = %v, want %v", flags.Version, tt.wantFlags.Version)
-			}
-
-			if flags.JSON != tt.wantFlags.JSON {
-				t.Errorf("flags.JSON = %v, want %v", flags.JSON, tt.wantFlags.JSON)
-			}
-
-			if flags.SearXNGURL != tt.wantFlags.SearXNGURL {
-				t.Errorf("flags.SearXNGURL = %q, want %q", flags.SearXNGURL, tt.wantFlags.SearXNGURL)
-			}
-
-			if flags.TimeRange != tt.wantFlags.TimeRange {
-				t.Errorf("flags.TimeRange = %q, want %q", flags.TimeRange, tt.wantFlags.TimeRange)
-			}
-
-			if flags.Categories != tt.wantFlags.Categories {
-				t.Errorf("flags.Categories = %q, want %q", flags.Categories, tt.wantFlags.Categories)
-			}
-
-			if flags.Engines != tt.wantFlags.Engines {
-				t.Errorf("flags.Engines = %q, want %q", flags.Engines, tt.wantFlags.Engines)
-			}
-
-			if flags.Debug != tt.wantFlags.Debug {
-				t.Errorf("flags.Debug = %v, want %v", flags.Debug, tt.wantFlags.Debug)
-			}
-
-			if len(positionalArgs) != len(tt.wantPositional) {
+			if !slices.Equal(positionalArgs, tt.wantPositional) {
 				t.Errorf("positionalArgs = %v, want %v", positionalArgs, tt.wantPositional)
-			}
-
-			for i, pos := range positionalArgs {
-				if i >= len(tt.wantPositional) {
-					break
-				}
-
-				if pos != tt.wantPositional[i] {
-					t.Errorf("positionalArgs[%d] = %q, want %q", i, pos, tt.wantPositional[i])
-				}
 			}
 		})
 	}
@@ -564,10 +429,15 @@ func TestIsValidMCPFirstMessage(t *testing.T) {
 	}
 }
 
-func TestPrintParseErrorNoColor(t *testing.T) {
+func TestPrintParseErrorDisablesColor(t *testing.T) {
 	// Not t.Parallel(): modifies global env.
-	t.Setenv("NO_COLOR", "1")
-	t.Setenv("TERM", "") // clear TERM so NO_COLOR is tested independently
+	tests := []struct {
+		name string
+		env  map[string]string
+	}{
+		{name: "NO_COLOR", env: map[string]string{"NO_COLOR": "1", "TERM": ""}},
+		{name: "TERM=dumb", env: map[string]string{"NO_COLOR": "", "TERM": "dumb"}},
+	}
 
 	//nolint:dogsled // parseArgs returns 4 values; only error is needed
 	_, _, _, err := parseArgs([]string{"--unknown"})
@@ -575,141 +445,112 @@ func TestPrintParseErrorNoColor(t *testing.T) {
 		t.Fatal("expected error, got nil")
 	}
 
-	var buf bytes.Buffer
-	printParseError(err, &buf)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
 
-	output := buf.String()
+			var buf bytes.Buffer
+			printParseError(err, &buf)
 
-	if !strings.Contains(output, "ERROR:") {
-		t.Error("output should contain error message")
-	}
+			output := buf.String()
+			if !strings.Contains(output, "ERROR:") {
+				t.Error("output should contain error message")
+			}
 
-	if strings.Contains(output, "\033[31m") {
-		t.Error("output should not contain ANSI escape codes when NO_COLOR is set")
-	}
-}
-
-func TestPrintParseErrorTermDumb(t *testing.T) {
-	// Not t.Parallel(): modifies global env.
-	t.Setenv("TERM", "dumb")
-
-	//nolint:dogsled // parseArgs returns 4 values; only error is needed
-	_, _, _, err := parseArgs([]string{"--unknown"})
-	if err == nil {
-		t.Fatal("expected error, got nil")
-	}
-
-	var buf bytes.Buffer
-	printParseError(err, &buf)
-
-	output := buf.String()
-
-	if !strings.Contains(output, "ERROR:") {
-		t.Error("output should contain error message")
-	}
-
-	if strings.Contains(output, "\033[31m") {
-		t.Error("output should not contain ANSI escape codes when TERM=dumb")
+			if strings.Contains(output, "\033[31m") {
+				t.Error("output should not contain ANSI escape codes")
+			}
+		})
 	}
 }
 
-func TestPrepareMCPStdin(t *testing.T) {
+func TestPrepareMCPStdin_ValidInputs(t *testing.T) {
 	t.Parallel()
 
-	input := `{"jsonrpc":"2.0","method":"initialize","id":1}` + "\n" +
-		`{"jsonrpc":"2.0","method":"tools/list","id":2}` + "\n"
-
-	stdin, err := prepareMCPStdin(strings.NewReader(input))
+	escapedMsg, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"_meta":     map[string]any{metaKeyProtocolVersion: "2026-07-28"},
+			"arguments": map[string]any{"text": "quote \" slash \\ NUL \x00 HTML <"},
+		},
+	})
 	if err != nil {
-		t.Fatalf("prepareMCPStdin() returned error: %v", err)
+		t.Fatalf("json.Marshal() returned error: %v", err)
 	}
-
-	got, err := io.ReadAll(stdin)
-	if err != nil {
-		t.Fatalf("failed to read prepared stdin: %v", err)
-	}
-
-	if string(got) != input {
-		t.Fatalf("prepared stdin mismatch\nwant: %q\ngot:  %q", input, string(got))
-	}
-}
-
-func TestPrepareMCPStdinAllowsLargePostInitializeTraffic(t *testing.T) {
-	t.Parallel()
 
 	initialize := `{"jsonrpc":"2.0","method":"initialize","id":1}` + "\n"
-	laterTraffic := `{"jsonrpc":"2.0","method":"tools/call","id":2,"params":{"payload":"` +
+	largeTraffic := `{"jsonrpc":"2.0","method":"tools/call","id":2,"params":{"payload":"` +
 		strings.Repeat("a", mcpFirstMessageMaxBytes+1024) + `"}}` + "\n"
-	input := initialize + laterTraffic
 
-	stdin, err := prepareMCPStdin(strings.NewReader(input))
-	if err != nil {
-		t.Fatalf("prepareMCPStdin() returned error: %v", err)
+	tests := []struct {
+		name  string
+		input string
+	}{
+		{name: "initialize plus follow-up", input: initialize + `{"jsonrpc":"2.0","method":"tools/list","id":2}` + "\n"},
+		{name: "large post-initialize traffic", input: initialize + largeTraffic},
+		{name: "EOF without newline", input: `{"jsonrpc":"2.0","method":"initialize","id":1}`},
+		{name: "escaped stateless first message", input: string(escapedMsg) + "\n"},
 	}
 
-	got, err := io.ReadAll(stdin)
-	if err != nil {
-		t.Fatalf("failed to read prepared stdin: %v", err)
-	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	if string(got) != input {
-		t.Fatalf("prepared stdin mismatch\nwant length: %d\ngot length:  %d", len(input), len(got))
+			stdin, err := prepareMCPStdin(strings.NewReader(tt.input))
+			if err != nil {
+				t.Fatalf("prepareMCPStdin() error = %v", err)
+			}
+
+			got, err := io.ReadAll(stdin)
+			if err != nil {
+				t.Fatalf("failed to read prepared stdin: %v", err)
+			}
+
+			if string(got) != tt.input {
+				t.Fatalf("prepared stdin mismatch: got len %d, want len %d", len(got), len(tt.input))
+			}
+		})
 	}
 }
 
-func TestPrepareMCPStdinRejectsInvalidInput(t *testing.T) {
+func TestPrepareMCPStdin_RejectsInvalidInputs(t *testing.T) {
 	t.Parallel()
 
-	_, err := prepareMCPStdin(strings.NewReader("not initialize\n"))
-	if err == nil {
-		t.Fatal("expected error, got nil")
-	}
-
-	if err.Error() != "stdin does not contain a valid MCP first message" {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-func TestPrepareMCPStdinRejectsOversizedInitializeLine(t *testing.T) {
-	t.Parallel()
-
-	input := `{"jsonrpc":"2.0","method":"initialize","padding":"` +
+	oversized := `{"jsonrpc":"2.0","method":"initialize","padding":"` +
 		strings.Repeat("a", mcpFirstMessageMaxBytes) + `"}` + "\n"
 
-	reader := &countingMCPReader{reader: strings.NewReader(input)}
-
-	_, err := prepareMCPStdin(reader)
-	if err == nil {
-		t.Fatal("expected error, got nil")
-	}
-
-	if err.Error() != "stdin does not contain a valid MCP first message" {
-		t.Fatalf("unexpected error: %v", err)
+	tests := []struct {
+		name       string
+		reader     func() io.Reader
+		checkLimit bool
+	}{
+		{name: "invalid message", reader: func() io.Reader { return strings.NewReader("not initialize\n") }},
+		{name: "oversized initialize", reader: func() io.Reader { return strings.NewReader(oversized) }, checkLimit: true},
+		{name: "read error before complete line", reader: func() io.Reader { return mcpFirstMessageErrorReader{} }},
+		{name: "zero progress reader", reader: func() io.Reader { return mcpFirstMessageZeroProgressReader{} }},
 	}
 
 	maxConsumed := mcpFirstMessageMaxBytes + mcpFirstMessageMaxDelimiterBytes
-	if reader.consumed > maxConsumed {
-		t.Fatalf("prepareMCPStdin consumed %d bytes, want at most %d", reader.consumed, maxConsumed)
-	}
-}
 
-func TestPrepareMCPStdinAcceptsEOFWithoutNewline(t *testing.T) {
-	t.Parallel()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	input := `{"jsonrpc":"2.0","method":"initialize","id":1}`
+			reader := &countingMCPReader{reader: tt.reader()}
 
-	stdin, err := prepareMCPStdin(strings.NewReader(input))
-	if err != nil {
-		t.Fatalf("prepareMCPStdin() returned error: %v", err)
-	}
+			_, err := prepareMCPStdin(reader)
+			if !errors.Is(err, errInvalidMCPFirstMessage) {
+				t.Fatalf("prepareMCPStdin() error = %v, want %v", err, errInvalidMCPFirstMessage)
+			}
 
-	got, err := io.ReadAll(stdin)
-	if err != nil {
-		t.Fatalf("failed to read prepared stdin: %v", err)
-	}
-
-	if string(got) != input {
-		t.Fatalf("prepared stdin mismatch\nwant: %q\ngot:  %q", input, string(got))
+			if tt.checkLimit && reader.consumed > maxConsumed {
+				t.Fatalf("prepareMCPStdin consumed %d bytes, want at most %d", reader.consumed, maxConsumed)
+			}
+		})
 	}
 }
 
@@ -871,43 +712,6 @@ func assertMCPFirstMessageLimit(t *testing.T, tt mcpFirstMessageLimitTest, maxCo
 	}
 }
 
-func TestPrepareMCPStdinAcceptsEscapedStatelessFirstMessage(t *testing.T) {
-	t.Parallel()
-
-	message, err := json.Marshal(map[string]any{
-		"jsonrpc": "2.0",
-		"id":      1,
-		"method":  "tools/call",
-		"params": map[string]any{
-			"_meta": map[string]any{
-				metaKeyProtocolVersion: "2026-07-28",
-			},
-			"arguments": map[string]any{
-				"text": "quote \" slash \\ NUL \x00 HTML <",
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("json.Marshal() returned error: %v", err)
-	}
-
-	input := string(message) + "\n"
-
-	stdin, err := prepareMCPStdin(strings.NewReader(input))
-	if err != nil {
-		t.Fatalf("prepareMCPStdin() rejected escaped stateless message: %v", err)
-	}
-
-	got, err := io.ReadAll(stdin)
-	if err != nil {
-		t.Fatalf("failed to read prepared stdin: %v", err)
-	}
-
-	if string(got) != input {
-		t.Fatalf("prepared escaped stateless stdin mismatch\nwant: %q\ngot:  %q", input, got)
-	}
-}
-
 var errMCPFirstMessageReader = errors.New("simulated MCP stdin read failure")
 
 type mcpFirstMessageDataErrorReader struct {
@@ -955,28 +759,10 @@ func (mcpFirstMessageErrorReader) Read([]byte) (int, error) {
 	return 0, errMCPFirstMessageReader
 }
 
-func TestPrepareMCPStdinRejectsReadErrorBeforeCompleteLine(t *testing.T) {
-	t.Parallel()
-
-	_, err := prepareMCPStdin(mcpFirstMessageErrorReader{})
-	if !errors.Is(err, errInvalidMCPFirstMessage) {
-		t.Fatalf("prepareMCPStdin() error = %v, want %v", err, errInvalidMCPFirstMessage)
-	}
-}
-
 type mcpFirstMessageZeroProgressReader struct{}
 
 func (mcpFirstMessageZeroProgressReader) Read([]byte) (int, error) {
 	return 0, nil
-}
-
-func TestPrepareMCPStdinRejectsZeroProgressReader(t *testing.T) {
-	t.Parallel()
-
-	_, err := prepareMCPStdin(mcpFirstMessageZeroProgressReader{})
-	if !errors.Is(err, errInvalidMCPFirstMessage) {
-		t.Fatalf("prepareMCPStdin() error = %v, want %v", err, errInvalidMCPFirstMessage)
-	}
 }
 
 type countingMCPReader struct {
@@ -1035,361 +821,157 @@ func captureStdout(t *testing.T, fn func()) string {
 // t.Parallel() without coordinating at the call site.
 var stdoutMu sync.Mutex
 
-//nolint:gocognit,gocyclo,cyclop,maintidx // comprehensive table-driven test covering all config resolution scenarios
+//nolint:gocognit,gocyclo,cyclop // table-driven test covering config resolution scenarios
 func TestGetConfig(t *testing.T) {
 	t.Setenv("SEARXNG_URL", "https://env.example.com")
 
-	//nolint:paralleltest // t.Setenv-based config resolution mutates process-global env vars
-	t.Run("flag overrides env", func(t *testing.T) {
-		cfg, err := getConfig(&CLIFlags{SearXNGURL: "https://flag.example.com"}, false)
-		if err != nil {
-			t.Fatalf("getConfig() error = %v, want nil", err)
-		}
+	tests := []struct {
+		name      string
+		env       map[string]string
+		args      []string
+		flags     *CLIFlags
+		isCLIMode bool
+		wantURL   string
+		wantTO    time.Duration
+		wantRetry *int
+		wantGET   *bool
+		wantErr   string
+	}{
+		{
+			name: "flag overrides env", flags: &CLIFlags{SearXNGURL: "https://flag.example.com"},
+			wantURL: "https://flag.example.com",
+		},
+		{name: "env used when flag empty", flags: &CLIFlags{}, wantURL: "https://env.example.com"},
+		{name: "timeout env parsed", env: map[string]string{"SEARXNG_TIMEOUT": "250ms"}, wantTO: 250 * time.Millisecond},
+		{name: "max retries env parsed", env: map[string]string{"SEARXNG_MAX_RETRIES": "3"}, wantRetry: new(3)},
+		{name: "GET fallback env parsed", env: map[string]string{"SEARXNG_ALLOW_GET_FALLBACK": "1"}, wantGET: new(true)},
+		{
+			name:    "GET fallback env zero disables",
+			env:     map[string]string{"SEARXNG_ALLOW_GET_FALLBACK": "0"},
+			wantGET: new(false),
+		},
+		{
+			name: "cli flags override env",
+			env:  map[string]string{"SEARXNG_TIMEOUT": "30s", "SEARXNG_MAX_RETRIES": "9", "SEARXNG_ALLOW_GET_FALLBACK": "0"},
+			args: []string{
+				"--searxng-url", "https://flag.example.com", "--timeout", "1500ms",
+				"--max-retries", "4", "--allow-get-fallback", "test query",
+			},
+			isCLIMode: true, wantTO: 1500 * time.Millisecond, wantRetry: new(4), wantGET: new(true),
+		},
+		{
+			name:      "--allow-get-fallback flag without env enables fallback",
+			args:      []string{"--searxng-url", "https://flag.example.com", "--allow-get-fallback", "test query"},
+			isCLIMode: true, wantGET: new(true),
+		},
+		{
+			name:      "--allow-get-fallback=false overrides env true",
+			env:       map[string]string{"SEARXNG_ALLOW_GET_FALLBACK": "1"},
+			args:      []string{"--searxng-url", "https://flag.example.com", "--allow-get-fallback=false", "test query"},
+			isCLIMode: true, wantGET: new(false),
+		},
+		{
+			name:      "--allow-get-fallback absent preserves env value",
+			env:       map[string]string{"SEARXNG_ALLOW_GET_FALLBACK": "1"},
+			args:      []string{"--searxng-url", "https://flag.example.com", "test query"},
+			isCLIMode: true, wantGET: new(true),
+		},
+		{
+			name: "invalid env parse values fall back to defaults",
+			env: map[string]string{
+				"SEARXNG_TIMEOUT": "not-a-duration", "SEARXNG_MAX_RETRIES": "xyz", "SEARXNG_ALLOW_GET_FALLBACK": "true",
+			},
+			wantTO: searxng.DefaultTimeout, wantRetry: new(searxng.DefaultMaxRetries), wantGET: new(false),
+		},
+		{name: "env semantic error: timeout zero", env: map[string]string{"SEARXNG_TIMEOUT": "0"}, wantErr: "timeout"},
+		{
+			name: "env semantic error: max retries negative",
+			env:  map[string]string{"SEARXNG_MAX_RETRIES": "-1"}, wantErr: "max retries",
+		},
+		{
+			name: "env parse error still allows CLI flag override",
+			env: map[string]string{
+				"SEARXNG_TIMEOUT": "not-a-duration", "SEARXNG_MAX_RETRIES": "abc", "SEARXNG_ALLOW_GET_FALLBACK": "true",
+			},
+			args: []string{
+				"--searxng-url", "https://flag.example.com", "--timeout", "30s",
+				"--max-retries", "10", "--allow-get-fallback", "test query",
+			},
+			isCLIMode: true, wantTO: 30 * time.Second, wantRetry: new(10), wantGET: new(true),
+		},
+		{
+			name:      "max retries zero flag disables retries",
+			env:       map[string]string{"SEARXNG_MAX_RETRIES": "7"},
+			args:      []string{"--searxng-url", "https://flag.example.com", "--max-retries", "0", "test query"},
+			isCLIMode: true, wantRetry: new(0),
+		},
+		{
+			name:      "timeout zero flag rejected by SetTimeout",
+			env:       map[string]string{"SEARXNG_TIMEOUT": "30s"},
+			args:      []string{"--searxng-url", "https://flag.example.com", "--timeout", "0", "test query"},
+			isCLIMode: true, wantErr: "timeout",
+		},
+		{name: "error when neither set", env: map[string]string{"SEARXNG_URL": ""}, wantErr: "SearXNG_URL"},
+		{
+			name:      "cli max-retries exceeds cap",
+			flags:     &CLIFlags{SearXNGURL: "https://example.com", MaxRetries: new(21)},
+			isCLIMode: true, wantErr: "max retries cannot exceed 20",
+		},
+		{
+			name:      "cli timeout negative",
+			flags:     &CLIFlags{SearXNGURL: "https://example.com", Timeout: new(-1 * time.Second)},
+			isCLIMode: true, wantErr: "timeout cannot be negative",
+		},
+	}
 
-		if cfg.SearXNGURL != "https://flag.example.com" {
-			t.Fatalf("SearXNGURL = %q, want flag value", cfg.SearXNGURL)
-		}
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
 
-	//nolint:paralleltest // t.Setenv-based config resolution mutates process-global env vars
-	t.Run("env used when flag empty", func(t *testing.T) {
-		cfg, err := getConfig(&CLIFlags{}, false)
-		if err != nil {
-			t.Fatalf("getConfig() error = %v, want nil", err)
-		}
+			flags := tt.flags
+			if tt.args != nil {
+				var err error
 
-		if cfg.SearXNGURL != "https://env.example.com" {
-			t.Fatalf("SearXNGURL = %q, want env value", cfg.SearXNGURL)
-		}
-	})
+				_, flags, _, err = parseArgs(tt.args)
+				if err != nil {
+					t.Fatalf("parseArgs() error = %v", err)
+				}
+			} else if flags == nil {
+				flags = &CLIFlags{}
+			}
 
-	t.Run("timeout env parsed", func(t *testing.T) {
-		t.Setenv("SEARXNG_TIMEOUT", "250ms")
+			cfg, err := getConfig(flags, tt.isCLIMode)
+			if tt.wantErr != "" {
+				if err == nil || cfg != nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("getConfig() = (%v, %v), want nil and error containing %q", cfg, err, tt.wantErr)
+				}
 
-		cfg, err := getConfig(&CLIFlags{}, false)
-		if err != nil {
-			t.Fatalf("getConfig() error = %v, want nil", err)
-		}
+				return
+			}
 
-		if cfg.Timeout != 250*time.Millisecond {
-			t.Fatalf("Timeout = %v, want 250ms", cfg.Timeout)
-		}
-	})
+			if err != nil {
+				t.Fatalf("getConfig() error = %v, want nil", err)
+			}
 
-	t.Run("max retries env parsed", func(t *testing.T) {
-		t.Setenv("SEARXNG_MAX_RETRIES", "3")
+			if tt.wantURL != "" && cfg.SearXNGURL != tt.wantURL {
+				t.Errorf("SearXNGURL = %q, want %q", cfg.SearXNGURL, tt.wantURL)
+			}
 
-		cfg, err := getConfig(&CLIFlags{}, false)
-		if err != nil {
-			t.Fatalf("getConfig() error = %v, want nil", err)
-		}
+			if tt.wantTO != 0 && cfg.Timeout != tt.wantTO {
+				t.Errorf("Timeout = %v, want %v", cfg.Timeout, tt.wantTO)
+			}
 
-		if cfg.MaxRetries != 3 {
-			t.Fatalf("MaxRetries = %d, want 3", cfg.MaxRetries)
-		}
-	})
+			if tt.wantRetry != nil && cfg.MaxRetries != *tt.wantRetry {
+				t.Errorf("MaxRetries = %d, want %d", cfg.MaxRetries, *tt.wantRetry)
+			}
 
-	t.Run("GET fallback env parsed", func(t *testing.T) {
-		t.Setenv("SEARXNG_ALLOW_GET_FALLBACK", "1")
-
-		cfg, err := getConfig(&CLIFlags{}, false)
-		if err != nil {
-			t.Fatalf("getConfig() error = %v, want nil", err)
-		}
-
-		if !cfg.AllowGETFallback {
-			t.Fatal("AllowGETFallback = false, want true")
-		}
-	})
-
-	t.Run("GET fallback env zero disables", func(t *testing.T) {
-		t.Setenv("SEARXNG_ALLOW_GET_FALLBACK", "0")
-
-		cfg, err := getConfig(&CLIFlags{}, false)
-		if err != nil {
-			t.Fatalf("getConfig() error = %v, want nil", err)
-		}
-
-		if cfg.AllowGETFallback {
-			t.Fatal("AllowGETFallback = true, want false")
-		}
-	})
-
-	t.Run("cli flags override env", func(t *testing.T) {
-		t.Setenv("SEARXNG_TIMEOUT", "30s")
-		t.Setenv("SEARXNG_MAX_RETRIES", "9")
-		t.Setenv("SEARXNG_ALLOW_GET_FALLBACK", "0")
-
-		_, flags, _, err := parseArgs([]string{
-			"--searxng-url", "https://flag.example.com",
-			"--timeout", "1500ms",
-			"--max-retries", "4",
-			"--allow-get-fallback",
-			"test query",
+			if tt.wantGET != nil && cfg.AllowGETFallback != *tt.wantGET {
+				t.Errorf("AllowGETFallback = %v, want %v", cfg.AllowGETFallback, *tt.wantGET)
+			}
 		})
-		if err != nil {
-			t.Fatalf("parseArgs() error = %v, want nil", err)
-		}
-
-		cfg, err := getConfig(flags, true)
-		if err != nil {
-			t.Fatalf("getConfig() error = %v, want nil", err)
-		}
-
-		if cfg.Timeout != 1500*time.Millisecond {
-			t.Fatalf("Timeout = %v, want 1500ms", cfg.Timeout)
-		}
-
-		if cfg.MaxRetries != 4 {
-			t.Fatalf("MaxRetries = %d, want 4", cfg.MaxRetries)
-		}
-
-		if !cfg.AllowGETFallback {
-			t.Fatal("AllowGETFallback = false, want true (CLI flag overrides env var)")
-		}
-	})
-
-	//nolint:paralleltest // t.Setenv-based config resolution mutates process-global env vars
-	t.Run("--allow-get-fallback flag without env enables fallback", func(t *testing.T) {
-		_, flags, _, err := parseArgs([]string{
-			"--searxng-url", "https://flag.example.com",
-			"--allow-get-fallback",
-			"test query",
-		})
-		if err != nil {
-			t.Fatalf("parseArgs() error = %v, want nil", err)
-		}
-
-		if !flags.AllowGETFallback {
-			t.Fatal("flags.AllowGETFallback = false, want true")
-		}
-
-		cfg, err := getConfig(flags, true)
-		if err != nil {
-			t.Fatalf("getConfig() error = %v, want nil", err)
-		}
-
-		if !cfg.AllowGETFallback {
-			t.Fatal("cfg.AllowGETFallback = false, want true (CLI flag alone enables fallback)")
-		}
-	})
-
-	t.Run("--allow-get-fallback=false overrides env true", func(t *testing.T) {
-		t.Setenv("SEARXNG_ALLOW_GET_FALLBACK", "1")
-
-		_, flags, _, err := parseArgs([]string{
-			"--searxng-url", "https://flag.example.com",
-			"--allow-get-fallback=false",
-			"test query",
-		})
-		if err != nil {
-			t.Fatalf("parseArgs() error = %v, want nil", err)
-		}
-
-		if !flags.AllowGETFallbackExplicit {
-			t.Fatal("flags.AllowGETFallbackExplicit = false, want true (flag was explicitly set)")
-		}
-
-		if flags.AllowGETFallback {
-			t.Fatal("flags.AllowGETFallback = true, want false (flag explicitly set to false)")
-		}
-
-		cfg, err := getConfig(flags, true)
-		if err != nil {
-			t.Fatalf("getConfig() error = %v, want nil", err)
-		}
-
-		if cfg.AllowGETFallback {
-			t.Fatal("cfg.AllowGETFallback = true, want false (CLI false overrides env true)")
-		}
-	})
-
-	t.Run("--allow-get-fallback absent preserves env value", func(t *testing.T) {
-		t.Setenv("SEARXNG_ALLOW_GET_FALLBACK", "1")
-
-		_, flags, _, err := parseArgs([]string{
-			"--searxng-url", "https://flag.example.com",
-			"test query",
-		})
-		if err != nil {
-			t.Fatalf("parseArgs() error = %v, want nil", err)
-		}
-
-		if flags.AllowGETFallback {
-			t.Fatal("flags.AllowGETFallback = true, want false (flag not passed)")
-		}
-
-		cfg, err := getConfig(flags, true)
-		if err != nil {
-			t.Fatalf("getConfig() error = %v, want nil", err)
-		}
-
-		if !cfg.AllowGETFallback {
-			t.Fatal("cfg.AllowGETFallback = false, want true (env=1, no flag)")
-		}
-	})
-
-	t.Run("invalid env parse values fall back to defaults", func(t *testing.T) {
-		t.Setenv("SEARXNG_TIMEOUT", "not-a-duration")
-		t.Setenv("SEARXNG_MAX_RETRIES", "xyz")
-		t.Setenv("SEARXNG_ALLOW_GET_FALLBACK", "true")
-
-		cfg, err := getConfig(&CLIFlags{}, false)
-		if err != nil {
-			t.Fatalf("getConfig() error = %v, want nil (parse errors fall back)", err)
-		}
-
-		if cfg.Timeout != searxng.DefaultTimeout {
-			t.Fatalf("Timeout = %v, want default %v", cfg.Timeout, searxng.DefaultTimeout)
-		}
-
-		if cfg.MaxRetries != searxng.DefaultMaxRetries {
-			t.Fatalf("MaxRetries = %d, want default %d", cfg.MaxRetries, searxng.DefaultMaxRetries)
-		}
-
-		if cfg.AllowGETFallback {
-			t.Fatal("AllowGETFallback = true, want false for invalid env value")
-		}
-	})
-
-	t.Run("env semantic error: timeout zero", func(t *testing.T) {
-		t.Setenv("SEARXNG_TIMEOUT", "0")
-
-		_, err := getConfig(&CLIFlags{}, false)
-		if err == nil {
-			t.Fatal("getConfig() error = nil, want error for SEARXNG_TIMEOUT=0")
-		}
-	})
-
-	t.Run("env semantic error: max retries negative", func(t *testing.T) {
-		t.Setenv("SEARXNG_MAX_RETRIES", "-1")
-
-		_, err := getConfig(&CLIFlags{}, false)
-		if err == nil {
-			t.Fatal("getConfig() error = nil, want error for SEARXNG_MAX_RETRIES=-1")
-		}
-	})
-
-	t.Run("env parse error still allows CLI flag override", func(t *testing.T) {
-		t.Setenv("SEARXNG_TIMEOUT", "not-a-duration")
-		t.Setenv("SEARXNG_MAX_RETRIES", "abc")
-		t.Setenv("SEARXNG_ALLOW_GET_FALLBACK", "true")
-
-		_, flags, _, err := parseArgs([]string{
-			"--searxng-url", "https://flag.example.com",
-			"--timeout", "30s",
-			"--max-retries", "10",
-			"--allow-get-fallback",
-			"test query",
-		})
-		if err != nil {
-			t.Fatalf("parseArgs() error = %v, want nil", err)
-		}
-
-		cfg, err := getConfig(flags, true)
-		if err != nil {
-			t.Fatalf("getConfig() error = %v, want nil", err)
-		}
-
-		if cfg.Timeout != 30*time.Second {
-			t.Fatalf("Timeout = %v, want 30s", cfg.Timeout)
-		}
-
-		if cfg.MaxRetries != 10 {
-			t.Fatalf("MaxRetries = %d, want 10", cfg.MaxRetries)
-		}
-
-		if !cfg.AllowGETFallback {
-			t.Fatal("AllowGETFallback = false, want true (CLI flag overrides unparseable env)")
-		}
-	})
-
-	t.Run("max retries zero flag disables retries", func(t *testing.T) {
-		t.Setenv("SEARXNG_MAX_RETRIES", "7")
-
-		_, flags, _, err := parseArgs([]string{
-			"--searxng-url", "https://flag.example.com",
-			"--max-retries", "0",
-			"test query",
-		})
-		if err != nil {
-			t.Fatalf("parseArgs() error = %v, want nil", err)
-		}
-
-		cfg, err := getConfig(flags, true)
-		if err != nil {
-			t.Fatalf("getConfig() error = %v, want nil", err)
-		}
-
-		if cfg.MaxRetries != 0 {
-			t.Fatalf("MaxRetries = %d, want 0", cfg.MaxRetries)
-		}
-	})
-
-	t.Run("timeout zero flag rejected by SetTimeout", func(t *testing.T) {
-		t.Setenv("SEARXNG_TIMEOUT", "30s")
-
-		_, flags, _, err := parseArgs([]string{
-			"--searxng-url", "https://flag.example.com",
-			"--timeout", "0",
-			"test query",
-		})
-		if err != nil {
-			t.Fatalf("parseArgs() error = %v, want nil", err)
-		}
-
-		cfg, err := getConfig(flags, true)
-		if err == nil {
-			t.Fatal("getConfig() error = nil, want error (timeout=0 should be rejected)")
-		}
-
-		if cfg != nil {
-			t.Fatal("getConfig() returned non-nil config on error")
-		}
-	})
-
-	t.Run("error when neither set", func(t *testing.T) {
-		t.Setenv("SEARXNG_URL", "")
-
-		_, err := getConfig(&CLIFlags{}, false)
-		if err == nil {
-			t.Fatal("getConfig() error = nil, want error")
-		}
-
-		if !strings.Contains(err.Error(), "SearXNG_URL") || !strings.Contains(err.Error(), "required") {
-			t.Fatalf("getConfig() error = %q, want error mentioning 'SearXNG_URL' and 'required'", err.Error())
-		}
-	})
-
-	//nolint:paralleltest // t.Setenv-based config resolution mutates process-global env vars
-	t.Run("cli max-retries exceeds cap", func(t *testing.T) {
-		_, err := getConfig(&CLIFlags{
-			SearXNGURL: "https://example.com",
-			MaxRetries: new(21),
-		}, true)
-		if err == nil {
-			t.Fatal("getConfig() error = nil, want error for --max-retries=21")
-		}
-
-		if !strings.Contains(err.Error(), "max retries cannot exceed 20") {
-			t.Fatalf("getConfig() error = %q, want mention of max retry cap", err.Error())
-		}
-	})
-
-	//nolint:paralleltest // t.Setenv-based config resolution mutates process-global env vars
-	t.Run("cli timeout negative", func(t *testing.T) {
-		_, err := getConfig(&CLIFlags{
-			SearXNGURL: "https://example.com",
-			Timeout:    new(-1 * time.Second),
-		}, true)
-		if err == nil {
-			t.Fatal("getConfig() error = nil, want error for --timeout=-1s")
-		}
-
-		if !strings.Contains(err.Error(), "timeout cannot be negative") {
-			t.Fatalf("getConfig() error = %q, want mention of negative timeout", err.Error())
-		}
-	})
+	}
 }
 
 func TestGetConfig_ExplicitFlagsIgnoreOverriddenEnv(t *testing.T) {

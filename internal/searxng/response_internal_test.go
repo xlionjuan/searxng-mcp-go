@@ -17,85 +17,37 @@ import (
 
 // --- readBodyWithLimit tests ---
 
-//nolint:gocognit // table-driven test covering read limits and edge cases
 func TestReadBodyWithLimit(t *testing.T) {
 	t.Parallel()
 
-	t.Run("body shorter than limit", func(t *testing.T) {
-		t.Parallel()
+	tests := []struct {
+		name          string
+		body          string
+		limit         int64
+		wantData      string
+		wantTruncated bool
+	}{
+		{name: "shorter than limit", body: "hello", limit: 100, wantData: "hello"},
+		{name: "exactly at limit", body: "hello", limit: 5, wantData: "hello"},
+		{name: "exceeds limit", body: "hello world", limit: 5, wantData: "hello", wantTruncated: true},
+		{name: "empty body", body: "", limit: 100, wantData: ""},
+	}
 
-		body := io.NopCloser(strings.NewReader("hello"))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-		data, truncated, err := readBodyWithLimit(body, 100)
-		if err != nil {
-			t.Fatalf("readBodyWithLimit() error = %v", err)
-		}
+			data, truncated, err := readBodyWithLimit(io.NopCloser(strings.NewReader(tt.body)), tt.limit)
+			if err != nil {
+				t.Fatalf("readBodyWithLimit() error = %v", err)
+			}
 
-		if truncated {
-			t.Fatal("readBodyWithLimit() truncated = true, want false")
-		}
-
-		if string(data) != "hello" {
-			t.Fatalf("data = %q, want %q", data, "hello")
-		}
-	})
-
-	t.Run("body exactly at limit", func(t *testing.T) {
-		t.Parallel()
-
-		body := io.NopCloser(strings.NewReader("hello"))
-
-		data, truncated, err := readBodyWithLimit(body, 5)
-		if err != nil {
-			t.Fatalf("readBodyWithLimit() error = %v", err)
-		}
-
-		if truncated {
-			t.Fatal("readBodyWithLimit() truncated = true, want false")
-		}
-
-		if string(data) != "hello" {
-			t.Fatalf("data = %q, want %q", data, "hello")
-		}
-	})
-
-	t.Run("body exceeds limit", func(t *testing.T) {
-		t.Parallel()
-
-		body := io.NopCloser(strings.NewReader("hello world"))
-
-		data, truncated, err := readBodyWithLimit(body, 5)
-		if err != nil {
-			t.Fatalf("readBodyWithLimit() error = %v", err)
-		}
-
-		if !truncated {
-			t.Fatal("readBodyWithLimit() truncated = false, want true")
-		}
-
-		if string(data) != "hello" {
-			t.Fatalf("data = %q, want %q", data, "hello")
-		}
-	})
-
-	t.Run("empty body", func(t *testing.T) {
-		t.Parallel()
-
-		body := io.NopCloser(strings.NewReader(""))
-
-		data, truncated, err := readBodyWithLimit(body, 100)
-		if err != nil {
-			t.Fatalf("readBodyWithLimit() error = %v", err)
-		}
-
-		if truncated {
-			t.Fatal("readBodyWithLimit() truncated = true, want false")
-		}
-
-		if len(data) != 0 {
-			t.Fatalf("data length = %d, want 0", len(data))
-		}
-	})
+			if truncated != tt.wantTruncated || string(data) != tt.wantData {
+				t.Fatalf("got (%q, truncated=%v), want (%q, truncated=%v)",
+					string(data), truncated, tt.wantData, tt.wantTruncated)
+			}
+		})
+	}
 }
 
 // --- readLimitedBody tests ---
@@ -315,225 +267,93 @@ func TestIsHTMLContentType(t *testing.T) {
 
 // --- decodeSearchResponse tests ---
 
-//nolint:gocognit,gocyclo,cyclop,maintidx // table-driven test covering many response decode scenarios
+//nolint:gocognit,gocyclo // table-driven test covers content-type matching and decode error paths
 func TestDecodeSearchResponse(t *testing.T) {
 	t.Parallel()
 
-	t.Run("valid JSON response", func(t *testing.T) {
-		t.Parallel()
+	const fullBody = `{"query": "test", "results": [` +
+		`{"title": "Result 1", "url": "https://example.com", "content": "Content", "engine": "google"}], ` +
+		`"suggestions": []}`
 
-		body := `{"query": "test", "results": [` +
-			`{"title": "Result 1", "url": "https://example.com", ` +
-			`"content": "Content", "engine": "google"}], ` +
-			`"suggestions": []}`
-		resp := &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Type": []string{"application/json"}},
-		}
+	tests := []struct {
+		name        string
+		contentType string
+		body        string
+		wantResults int
+		wantErrSub  string
+		wantSearXNG bool
+	}{
+		{name: "valid JSON response", contentType: "application/json", body: fullBody, wantResults: 1},
+		{name: "text/json", contentType: "text/json", body: `{"query": "test"}`},
+		{
+			name: "application/json with charset", contentType: "application/json; charset=utf-8",
+			body: `{"query": "test"}`,
+		},
+		{name: "text/json with charset", contentType: "text/json; charset=utf-8", body: `{"query": "test"}`},
+		{name: "APPLICATION/JSON", contentType: "APPLICATION/JSON", body: `{"query": "test"}`},
+		{name: "Application/Json", contentType: "Application/Json", body: `{"query": "test"}`},
+		{name: "TEXT/JSON", contentType: "TEXT/JSON", body: `{"query": "test"}`},
+		{
+			name: "application/jsonish rejected", contentType: "application/jsonish",
+			body: `{"query": "test"}`, wantErrSub: "unexpected content type: expected application/json",
+		},
+		{
+			name: "text/jsonish rejected", contentType: "text/jsonish",
+			body: `{"query": "test"}`, wantErrSub: "unexpected content type: expected application/json",
+		},
+		{
+			name: "malformed content-type", contentType: "not a mime type",
+			body: `{"query": "test"}`, wantErrSub: "unexpected content type: expected application/json",
+		},
+		{
+			name: "empty content-type", contentType: "",
+			body: `{"query": "test"}`, wantErrSub: "unexpected content type: expected application/json",
+		},
+		{
+			name: "unexpected content type", contentType: "text/plain",
+			body: "not json", wantErrSub: "unexpected content type: expected application/json",
+		},
+		{name: "invalid JSON", contentType: "application/json", body: "{invalid}", wantSearXNG: true},
+	}
 
-		result, err := decodeSearchResponse(t.Context(), resp, "application/json", []byte(body), slog.Default())
-		if err != nil {
-			t.Fatalf("decodeSearchResponse() error = %v", err)
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-		if result.Query != "test" {
-			t.Fatalf("Query = %q, want %q", result.Query, "test")
-		}
+			resp := &http.Response{StatusCode: http.StatusOK}
 
-		if len(result.Results) != 1 {
-			t.Fatalf("len(Results) = %d, want 1", len(result.Results))
-		}
+			result, err := decodeSearchResponse(t.Context(), resp, tt.contentType, []byte(tt.body), slog.Default())
+			if tt.wantErrSub != "" || tt.wantSearXNG {
+				if err == nil {
+					t.Fatal("decodeSearchResponse() error = nil, want error")
+				}
 
-		if result.Results[0].Title != "Result 1" {
-			t.Fatalf("Results[0].Title = %q, want %q", result.Results[0].Title, "Result 1")
-		}
-	})
+				if tt.wantErrSub != "" && !strings.Contains(err.Error(), tt.wantErrSub) {
+					t.Fatalf("error = %q, want substring %q", err.Error(), tt.wantErrSub)
+				}
 
-	t.Run("text/json content type", func(t *testing.T) {
-		t.Parallel()
+				if tt.wantSearXNG {
+					if _, ok := errors.AsType[*SearXNGError](err); !ok {
+						t.Fatalf("error type = %T, want *SearXNGError", err)
+					}
+				}
 
-		body := `{"query": "test"}`
+				return
+			}
 
-		result, err := decodeSearchResponse(t.Context(), &http.Response{}, "text/json", []byte(body), slog.Default())
-		if err != nil {
-			t.Fatalf("decodeSearchResponse() error = %v", err)
-		}
+			if err != nil {
+				t.Fatalf("decodeSearchResponse() error = %v", err)
+			}
 
-		if result.Query != "test" {
-			t.Fatalf("Query = %q, want %q", result.Query, "test")
-		}
-	})
+			if result.Query != "test" || len(result.Results) != tt.wantResults {
+				t.Fatalf("unexpected result: query=%q len(results)=%d", result.Query, len(result.Results))
+			}
 
-	t.Run("application/json with charset parameter", func(t *testing.T) {
-		t.Parallel()
-
-		body := `{"query": "test"}`
-
-		result, err := decodeSearchResponse(
-			t.Context(), &http.Response{}, "application/json; charset=utf-8", []byte(body), slog.Default(),
-		)
-		if err != nil {
-			t.Fatalf("decodeSearchResponse() error = %v", err)
-		}
-
-		if result.Query != "test" {
-			t.Fatalf("Query = %q, want %q", result.Query, "test")
-		}
-	})
-
-	t.Run("text/json with charset parameter", func(t *testing.T) {
-		t.Parallel()
-
-		body := `{"query": "test"}`
-
-		result, err := decodeSearchResponse(
-			t.Context(), &http.Response{}, "text/json; charset=utf-8", []byte(body), slog.Default(),
-		)
-		if err != nil {
-			t.Fatalf("decodeSearchResponse() error = %v", err)
-		}
-
-		if result.Query != "test" {
-			t.Fatalf("Query = %q, want %q", result.Query, "test")
-		}
-	})
-
-	t.Run("APPLICATION/JSON (uppercase)", func(t *testing.T) {
-		t.Parallel()
-
-		body := `{"query": "test"}`
-
-		result, err := decodeSearchResponse(t.Context(), &http.Response{}, "APPLICATION/JSON", []byte(body), slog.Default())
-		if err != nil {
-			t.Fatalf("decodeSearchResponse() error = %v", err)
-		}
-
-		if result.Query != "test" {
-			t.Fatalf("Query = %q, want %q", result.Query, "test")
-		}
-	})
-
-	t.Run("Application/Json (mixed case)", func(t *testing.T) {
-		t.Parallel()
-
-		body := `{"query": "test"}`
-
-		result, err := decodeSearchResponse(t.Context(), &http.Response{}, "Application/Json", []byte(body), slog.Default())
-		if err != nil {
-			t.Fatalf("decodeSearchResponse() error = %v", err)
-		}
-
-		if result.Query != "test" {
-			t.Fatalf("Query = %q, want %q", result.Query, "test")
-		}
-	})
-
-	t.Run("TEXT/JSON (uppercase)", func(t *testing.T) {
-		t.Parallel()
-
-		body := `{"query": "test"}`
-
-		result, err := decodeSearchResponse(t.Context(), &http.Response{}, "TEXT/JSON", []byte(body), slog.Default())
-		if err != nil {
-			t.Fatalf("decodeSearchResponse() error = %v", err)
-		}
-
-		if result.Query != "test" {
-			t.Fatalf("Query = %q, want %q", result.Query, "test")
-		}
-	})
-
-	t.Run("application/jsonish is rejected as near-match", func(t *testing.T) {
-		t.Parallel()
-
-		resp := &http.Response{StatusCode: http.StatusOK}
-
-		_, err := decodeSearchResponse(t.Context(), resp, "application/jsonish", []byte(`{"query": "test"}`), slog.Default())
-		if err == nil {
-			t.Fatal("decodeSearchResponse() error = nil, want error for application/jsonish")
-		}
-
-		if !strings.Contains(err.Error(), "unexpected content type: expected application/json") {
-			t.Fatalf("error = %q, want unexpected content type", err.Error())
-		}
-	})
-
-	t.Run("text/jsonish is rejected as near-match", func(t *testing.T) {
-		t.Parallel()
-
-		resp := &http.Response{StatusCode: http.StatusOK}
-
-		_, err := decodeSearchResponse(t.Context(), resp, "text/jsonish", []byte(`{"query": "test"}`), slog.Default())
-		if err == nil {
-			t.Fatal("decodeSearchResponse() error = nil, want error for text/jsonish")
-		}
-
-		if !strings.Contains(err.Error(), "unexpected content type: expected application/json") {
-			t.Fatalf("error = %q, want unexpected content type", err.Error())
-		}
-	})
-
-	t.Run("malformed content-type falls back to unexpected error", func(t *testing.T) {
-		t.Parallel()
-
-		resp := &http.Response{StatusCode: http.StatusOK}
-
-		_, err := decodeSearchResponse(t.Context(), resp, "not a mime type", []byte(`{"query": "test"}`), slog.Default())
-		if err == nil {
-			t.Fatal("decodeSearchResponse() error = nil, want error for malformed content-type")
-		}
-
-		if !strings.Contains(err.Error(), "unexpected content type: expected application/json") {
-			t.Fatalf("error = %q, want unexpected content type", err.Error())
-		}
-	})
-
-	t.Run("empty content-type is rejected", func(t *testing.T) {
-		t.Parallel()
-
-		resp := &http.Response{StatusCode: http.StatusOK}
-
-		_, err := decodeSearchResponse(t.Context(), resp, "", []byte(`{"query": "test"}`), slog.Default())
-		if err == nil {
-			t.Fatal("decodeSearchResponse() error = nil, want error for empty content-type")
-		}
-
-		if !strings.Contains(err.Error(), "unexpected content type: expected application/json") {
-			t.Fatalf("error = %q, want unexpected content type", err.Error())
-		}
-	})
-
-	t.Run("unexpected content type", func(t *testing.T) {
-		t.Parallel()
-
-		resp := &http.Response{StatusCode: http.StatusOK}
-
-		_, err := decodeSearchResponse(t.Context(), resp, "text/plain", []byte("not json"), slog.Default())
-		if err == nil {
-			t.Fatal("decodeSearchResponse() error = nil, want error")
-		}
-
-		if !strings.Contains(err.Error(), "unexpected content type: expected application/json") {
-			t.Fatalf("error = %q, want unexpected content type", err.Error())
-		}
-	})
-
-	t.Run("invalid JSON", func(t *testing.T) {
-		t.Parallel()
-
-		_, err := decodeSearchResponse(
-			t.Context(),
-			&http.Response{StatusCode: http.StatusOK},
-			"application/json", []byte("{invalid}"), slog.Default(),
-		)
-		if err == nil {
-			t.Fatal("decodeSearchResponse() error = nil, want error")
-		}
-
-		if _, ok := errors.AsType[*SearXNGError](err); !ok {
-			t.Fatalf("error type = %T, want *SearXNGError", err)
-		}
-	})
+			if tt.wantResults == 1 && result.Results[0].Title != "Result 1" {
+				t.Fatalf("Results[0].Title = %q, want %q", result.Results[0].Title, "Result 1")
+			}
+		})
+	}
 }
 
 // --- normalizeResponse tests ---
@@ -947,93 +767,49 @@ func TestMarshalSearchResponse_DebugUnresponsiveEngines(t *testing.T) {
 func TestNormalizeResponseLoggerRouting(t *testing.T) {
 	t.Parallel()
 
-	t.Run("answer truncation warning goes to configured logger", func(t *testing.T) {
-		t.Parallel()
+	tests := []struct {
+		name      string
+		answers   int
+		infoboxes int
+		wantLog   string
+	}{
+		{name: "answer truncation warning", answers: MaxAnswers + 1, wantLog: "truncating answers before deduplication"},
+		{
+			name: "infobox truncation warning", infoboxes: MaxInfoboxes + 1,
+			wantLog: "truncating infoboxes before deduplication",
+		},
+		{name: "answers at cap do not warn", answers: MaxAnswers},
+		{name: "infoboxes at cap do not warn", infoboxes: MaxInfoboxes},
+	}
 
-		var buf bytes.Buffer
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-		logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
-		s := &SearXNGSearcher{logger: logger}
+			var buf bytes.Buffer
 
-		answers := make([]Answer, MaxAnswers+1)
-		for i := range answers {
-			answers[i] = Answer{Answer: "test", Engine: "e"}
-		}
+			logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+			s := &SearXNGSearcher{logger: logger}
+			result := &SearchResponse{
+				Answers:   make([]Answer, tt.answers),
+				Infoboxes: make([]Infobox, tt.infoboxes),
+			}
 
-		result := &SearchResponse{Answers: answers}
+			s.normalizeResponse(result, &SearchArgs{})
 
-		s.normalizeResponse(result, &SearchArgs{})
+			if tt.wantLog == "" {
+				if buf.Len() != 0 {
+					t.Fatalf("expected no log output, got %q", buf.String())
+				}
 
-		if !strings.Contains(buf.String(), "truncating answers before deduplication") {
-			t.Fatal("expected truncation warning in configured logger, got none")
-		}
-	})
+				return
+			}
 
-	t.Run("infobox truncation warning goes to configured logger", func(t *testing.T) {
-		t.Parallel()
-
-		var buf bytes.Buffer
-
-		logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
-		s := &SearXNGSearcher{logger: logger}
-
-		infoboxes := make([]Infobox, MaxInfoboxes+1)
-		for i := range infoboxes {
-			infoboxes[i] = Infobox{Infobox: "topic", Content: "content"}
-		}
-
-		result := &SearchResponse{Infoboxes: infoboxes}
-
-		s.normalizeResponse(result, &SearchArgs{})
-
-		if !strings.Contains(buf.String(), "truncating infoboxes before deduplication") {
-			t.Fatal("expected infobox truncation warning in configured logger, got none")
-		}
-	})
-
-	t.Run("answer truncation does not go to configured logger when below cap", func(t *testing.T) {
-		t.Parallel()
-
-		var buf bytes.Buffer
-
-		logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
-		s := &SearXNGSearcher{logger: logger}
-
-		answers := make([]Answer, MaxAnswers)
-		for i := range answers {
-			answers[i] = Answer{Answer: "test", Engine: "e"}
-		}
-
-		result := &SearchResponse{Answers: answers}
-
-		s.normalizeResponse(result, &SearchArgs{})
-
-		if buf.Len() != 0 {
-			t.Fatal("expected no log output when answers are at or below cap")
-		}
-	})
-
-	t.Run("infobox truncation does not go to configured logger when below cap", func(t *testing.T) {
-		t.Parallel()
-
-		var buf bytes.Buffer
-
-		logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
-		s := &SearXNGSearcher{logger: logger}
-
-		infoboxes := make([]Infobox, MaxInfoboxes)
-		for i := range infoboxes {
-			infoboxes[i] = Infobox{Infobox: "topic", Content: "content"}
-		}
-
-		result := &SearchResponse{Infoboxes: infoboxes}
-
-		s.normalizeResponse(result, &SearchArgs{})
-
-		if buf.Len() != 0 {
-			t.Fatal("expected no log output when infoboxes are at or below cap")
-		}
-	})
+			if !strings.Contains(buf.String(), tt.wantLog) {
+				t.Fatalf("expected log %q, got %q", tt.wantLog, buf.String())
+			}
+		})
+	}
 }
 
 func TestHTMLResponseErrorLoggerRouting(t *testing.T) {
