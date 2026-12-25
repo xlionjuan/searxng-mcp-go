@@ -103,24 +103,30 @@ func runCLI(t *testing.T, binPath string, env []string, args ...string) (string,
 	return "", 0
 }
 
-// TestCLIHelp verifies that --help exits successfully and prints usage text.
+// TestCLIHelp verifies that --help and -h exit successfully and print usage text.
 func TestCLIHelp(t *testing.T) {
 	t.Parallel()
 
 	binPath, cleanup := buildTestBinary(t)
 	defer cleanup()
 
-	out, code := runCLI(t, binPath, os.Environ(), "--help")
-	if code != 0 {
-		t.Fatalf("exit code = %d, want 0\noutput: %s", code, out)
-	}
+	for _, flag := range []string{"--help", "-h"} {
+		out, code := runCLI(t, binPath, os.Environ(), flag)
+		if code != 0 {
+			t.Fatalf("%s exit code = %d, want 0\noutput: %s", flag, code, out)
+		}
 
-	if !strings.Contains(out, "SearXNG MCP Server") {
-		t.Errorf("stdout should contain 'SearXNG MCP Server', got: %s", out)
-	}
+		if strings.Contains(out, "ERROR:") {
+			t.Errorf("%s output should not contain ERROR, got: %s", flag, out)
+		}
 
-	if !strings.Contains(out, "USAGE:") {
-		t.Errorf("stdout should contain usage text, got: %s", out)
+		if !strings.Contains(out, "SearXNG MCP Server") {
+			t.Errorf("%s stdout should contain 'SearXNG MCP Server', got: %s", flag, out)
+		}
+
+		if !strings.Contains(out, "USAGE:") {
+			t.Errorf("%s stdout should contain usage text, got: %s", flag, out)
+		}
 	}
 }
 
