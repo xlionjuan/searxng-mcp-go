@@ -141,6 +141,7 @@ func registerFlags(
 
 	fs.BoolVar(&flags.JSON, "json", false, "Output results as JSON (CLI mode)")
 	fs.BoolVar(&flags.Help, "help", false, "Show this help message")
+	fs.BoolVar(&flags.Help, "h", false, "Show this help message (shorthand)")
 	fs.BoolVar(&flags.Version, "version", false, "Show version information")
 	fs.StringVar(&flags.SearXNGURL, "searxng-url", "", "SearXNG URL (can also be set via SEARXNG_URL env var)")
 	fs.BoolVar(&flags.Debug, "debug", false,
@@ -244,7 +245,7 @@ func extractPositionalArgs(args []string, fs *flag.FlagSet) ([]string, []string)
 		flagArgs = append(flagArgs, arg)
 
 		// Consult the FlagSet to decide whether this flag expects a value.
-		// Bool flags (--help, --json, --version, --debug) do not consume
+		// Bool flags (-h, --help, --json, --version, --debug) do not consume
 		// the next token; all other flags do.
 		name := strings.TrimLeft(arg, "-")
 		if fl := fs.Lookup(name); fl != nil {

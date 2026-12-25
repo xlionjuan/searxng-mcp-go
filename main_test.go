@@ -245,6 +245,15 @@ func TestParseArgs(t *testing.T) {
 			wantCLIMode: true, wantPositional: []string{"test query"}, wantLimit: new(searxng.DefaultResultLimit),
 		},
 		{name: "--help flag", args: []string{"--help"}, wantCLIMode: true, wantFlags: CLIFlags{Help: true}},
+		{name: "-h flag", args: []string{"-h"}, wantCLIMode: true, wantFlags: CLIFlags{Help: true}},
+		{
+			name: "--json with -h flag", args: []string{"--json", "-h"},
+			wantCLIMode: true, wantFlags: CLIFlags{JSON: true, Help: true},
+		},
+		{
+			name: "-h does not consume next token", args: []string{"-h", "extra"},
+			wantCLIMode: true, wantFlags: CLIFlags{Help: true}, wantPositional: []string{"extra"},
+		},
 		{name: "--version flag", args: []string{"--version"}, wantCLIMode: true, wantFlags: CLIFlags{Version: true}},
 		{
 			name: "--query flag", args: []string{"--query", "my search"},
@@ -272,6 +281,10 @@ func TestParseArgs(t *testing.T) {
 		{
 			name: "double dash separator treats subsequent args as positional", args: []string{"--", "--help"},
 			wantCLIMode: true, wantPositional: []string{"--help"},
+		},
+		{
+			name: "double dash treats -h as positional", args: []string{"--", "-h"},
+			wantCLIMode: true, wantPositional: []string{"-h"},
 		},
 		{
 			name: "double dash with leading dash query", args: []string{"--", "-leading-dash-query"},
@@ -1204,25 +1217,6 @@ func TestRunCLIMode_Success(t *testing.T) {
 				}
 			},
 		},
-		{
-			name: "query flag wins over positional query",
-			resp: searxng.SearchResponse{
-				Query:           "flag query",
-				NumberOfResults: 1,
-				Results: []searxng.SearchResult{
-					{Title: "Go", URL: "https://go.dev", Content: "Go language", Engine: "google"},
-				},
-			},
-			flags:      &CLIFlags{Query: "flag query", Pageno: nil},
-			positional: []string{"positional query"},
-			check: func(t *testing.T, output string) {
-				t.Helper()
-
-				if !strings.Contains(output, "flag query") {
-					t.Fatalf("expected flag query to win, got %q", output)
-				}
-			},
-		},
 	}
 
 	for _, tt := range tests {
@@ -1360,17 +1354,33 @@ func TestRunCLIMode_MapsParsedFlagsToSearchRequest(t *testing.T) {
 func TestRunCLIMode_MultiplePositionalArgsError(t *testing.T) {
 	t.Parallel()
 
-	err := runCLIMode(false, &CLIFlags{Pageno: nil}, []string{"golang", "programming"})
-	if err == nil {
-		t.Fatal("expected error, got nil")
+	tests := []struct {
+		name       string
+		flags      *CLIFlags
+		positional []string
+	}{
+		{name: "multiple positional args", flags: &CLIFlags{}, positional: []string{"golang", "programming"}},
+		{
+			name:       "query flag with positional arg",
+			flags:      &CLIFlags{Query: "flag query"},
+			positional: []string{"positional query"},
+		},
+		{
+			name:       "query flag with multiple positional args",
+			flags:      &CLIFlags{Query: "flag query"},
+			positional: []string{"pos1", "pos2"},
+		},
 	}
 
-	if !strings.Contains(err.Error(), "only one query is accepted") {
-		t.Fatalf("error %q does not contain %q", err.Error(), "only one query is accepted")
-	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	if !strings.Contains(err.Error(), "use quotes") {
-		t.Fatalf("error %q does not contain %q", err.Error(), "use quotes")
+			err := runCLIMode(false, tt.flags, tt.positional)
+			if !errors.Is(err, errMultipleQueries) {
+				t.Fatalf("runCLIMode() error = %v, want %v", err, errMultipleQueries)
+			}
+		})
 	}
 }
 

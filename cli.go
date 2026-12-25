@@ -49,7 +49,7 @@ OPTIONS:
   --allow-get-fallback
                      Enable POST→GET fallback for 405/501 responses (CLI mode)
                      Can also be set via SEARXNG_ALLOW_GET_FALLBACK environment variable
-  --help             Show this help message
+  -h, --help         Show this help message
   --version          Show version information
 
 ARGUMENTS:
@@ -127,15 +127,13 @@ func runCLIMode(debug bool, flags *CLIFlags, positionalArgs []string) error {
 		return nil
 	}
 
-	query := flags.Query
-	if query == "" {
-		if len(positionalArgs) > 1 {
-			return errMultipleQueries
-		}
+	if (flags.Query != "" && len(positionalArgs) > 0) || len(positionalArgs) > 1 {
+		return errMultipleQueries
+	}
 
-		if len(positionalArgs) > 0 {
-			query = positionalArgs[0]
-		}
+	query := flags.Query
+	if query == "" && len(positionalArgs) > 0 {
+		query = positionalArgs[0]
 	}
 
 	if query == "" {
