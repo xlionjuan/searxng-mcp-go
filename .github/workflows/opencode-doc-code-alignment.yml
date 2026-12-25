@@ -123,7 +123,7 @@ jobs:
                - Pay special attention to MCP tool schema, stdin/env behavior, search parameters, output truncation, error handling, debug/config behavior, and SearXNG response handling.
 
             3. Test-to-documentation alignment
-               - Compare root *_test.go, internal/searxng/*_test.go, e2e_*_test.go, and stress tests against docs/MCP_TESTING.md, docs/SEARXNG_TEST_QUERIES.md, and docs/agents/test-server.md.
+               - Compare root *_test.go, internal/searxng/*_test.go, e2e_*_test.go, and stress tests against docs/MCP_TESTING.md and docs/agents/test-server.md.
                - Flag documented test workflows that no longer match actual commands, build tags, required env vars, warnings, or CI behavior.
 
             4. CI/release/agent workflow alignment
