@@ -177,7 +177,7 @@ func runSearch(debug bool, flags *CLIFlags, query string) error {
 		return fmt.Errorf("%w: %w", errSearcherCreation, err)
 	}
 
-	defer func() { _ = searcher.Close() }() //nolint:errcheck // cleanup in defer; error is non-actionable
+	defer closeSearcher(searcher)
 
 	resp, err := searcher.Search(context.Background(), args)
 	if err != nil {

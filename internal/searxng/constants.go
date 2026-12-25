@@ -65,9 +65,6 @@ const MaxInfoboxes = 100
 // never split.
 const MaxErrorDisplayBytes = 200
 
-// ResultSizeEstimate is the approximate JSON result size used for response preallocation.
-const ResultSizeEstimate = 200
-
 // DebugBodyPreviewBytes is the maximum response body preview length emitted in debug logs.
 const DebugBodyPreviewBytes = 500
 

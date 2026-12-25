@@ -6,12 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/url"
-	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -220,7 +216,7 @@ func (s *SearXNGSearcher) searchWithRetries(ctx context.Context, args *SearchArg
 // attempt's own error when present, otherwise the classified attempt's error
 // (e.g. a body-read failure), otherwise the empty-results sentinel for an
 // OutcomeEmptyRetry attempt.
-func attemptError(err error, ar *attemptResult) error {
+func attemptError(err error, ar attemptResult) error {
 	if err != nil {
 		return err
 	}
@@ -327,13 +323,13 @@ func (s *SearXNGSearcher) classifyAttempt(
 	resp *http.Response,
 	err error,
 	args *SearchArgs,
-) (*attemptResult, error) {
+) (attemptResult, error) {
 	if err != nil {
-		return &attemptResult{outcome: classifyOutcome(ctx, attempt, maxRetries, resp, err, false)}, nil
+		return attemptResult{outcome: classifyOutcome(ctx, attempt, maxRetries, resp, err, false)}, nil
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return &attemptResult{outcome: classifyOutcome(ctx, attempt, maxRetries, resp, nil, false)}, nil
+		return attemptResult{outcome: classifyOutcome(ctx, attempt, maxRetries, resp, nil, false)}, nil
 	}
 
 	result, finishErr := s.finishResponse(ctx, resp, args)
@@ -348,16 +344,16 @@ func (s *SearXNGSearcher) classifyAttempt(
 		// JSON, HTML, unexpected content type, and oversized bodies
 		// remain non-retryable hard failures.
 		if errors.Is(finishErr, errResponseReadFailed) {
-			return &attemptResult{outcome: OutcomeRetry, err: finishErr}, nil
+			return attemptResult{outcome: OutcomeRetry, err: finishErr}, nil
 		}
 
-		return nil, finishErr
+		return attemptResult{}, finishErr
 	}
 
-	isEmpty := s.isEmptyResponse(result)
+	isEmpty := result.IsEmpty()
 	outcome := classifyOutcome(ctx, attempt, maxRetries, resp, nil, isEmpty)
 
-	return &attemptResult{outcome: outcome, result: result}, nil
+	return attemptResult{outcome: outcome, result: result}, nil
 }
 
 // finishResponse handles non-OK status, JSON parsing, and body closure for a response.
@@ -403,21 +399,6 @@ func (s *SearXNGSearcher) doSearchAttempt(ctx context.Context, args *SearchArgs)
 	return resp, err
 }
 
-// redactedHTTPError keeps the original HTTP error available for errors.Is and
-// errors.As while providing a query-redacted representation for logs and users.
-type redactedHTTPError struct {
-	err     error
-	message string
-}
-
-func (e *redactedHTTPError) Error() string {
-	return e.message
-}
-
-func (e *redactedHTTPError) Unwrap() error {
-	return e.err
-}
-
 // doHTTP normalizes response-body ownership and the observable representation
 // of every error returned by http.Client.Do.
 func (s *SearXNGSearcher) doHTTP(req *http.Request) (*http.Response, error) {
@@ -431,81 +412,6 @@ func (s *SearXNGSearcher) doHTTP(req *http.Request) (*http.Response, error) {
 	// redirect, in which case http.Client has already closed resp.Body.
 	// Discard resp so its body does not get a second owner.
 	return nil, redactHTTPError(err)
-}
-
-func redactHTTPError(err error) error {
-	if err == nil {
-		return nil
-	}
-
-	redactions := make(map[string]string)
-	collectHTTPErrorURLRedactions(err, redactions)
-
-	if len(redactions) == 0 {
-		return err
-	}
-
-	urls := slices.Collect(maps.Keys(redactions))
-
-	// Replace longer URLs first so a URL that prefixes another target cannot
-	// leave the longer target's remaining query parameters visible.
-	slices.SortFunc(urls, func(left, right string) int {
-		return cmp.Or(cmp.Compare(len(right), len(left)), cmp.Compare(left, right))
-	})
-
-	originalMessage := err.Error()
-	message := originalMessage
-
-	for _, rawURL := range urls {
-		redactedURL := redactions[rawURL]
-
-		// url.Error renders URL with %q. Replace that exact representation first
-		// to handle escaped characters, then replace unquoted copies emitted by
-		// wrappers that reuse the typed URL value in their own context.
-		message = strings.ReplaceAll(message, strconv.Quote(rawURL), strconv.Quote(redactedURL))
-		message = strings.ReplaceAll(message, rawURL, redactedURL)
-	}
-
-	if message == originalMessage {
-		return err
-	}
-
-	return &redactedHTTPError{err: err, message: message}
-}
-
-func collectHTTPErrorURLRedactions(err error, redactions map[string]string) {
-	if err == nil {
-		return
-	}
-
-	// Inspect this concrete node rather than using errors.As, which would jump
-	// to a descendant and prevent the walker from handling every URL node.
-	urlErr, ok := err.(*url.Error) //nolint:errorlint // inspect the current concrete node, not a descendant
-	if ok && urlErr != nil && urlErr.URL != "" {
-		redactedURL := redactSearchURLParams(urlErr.URL)
-		if redactedURL != urlErr.URL {
-			redactions[urlErr.URL] = redactedURL
-		}
-	}
-
-	// This is structural traversal of the current node, not error matching.
-	// errors.As cannot distinguish the node's one-child and many-child shapes.
-	//nolint:errorlint // inspect the current node's concrete Unwrap shape, not a descendant
-	switch unwrapped := err.(type) {
-	case interface{ Unwrap() []error }:
-		for _, child := range unwrapped.Unwrap() {
-			collectHTTPErrorURLRedactions(child, redactions)
-		}
-	case interface{ Unwrap() error }:
-		collectHTTPErrorURLRedactions(unwrapped.Unwrap(), redactions)
-	}
-}
-
-func (s *SearXNGSearcher) isEmptyResponse(resp *SearchResponse) bool {
-	return len(resp.Results) == 0 &&
-		len(resp.Infoboxes) == 0 &&
-		len(resp.Answers) == 0 &&
-		len(resp.Suggestions) == 0
 }
 
 func (s *SearXNGSearcher) logDebugRequest(req *http.Request, body string) {
@@ -607,19 +513,6 @@ func (s *SearXNGSearcher) executeGETfallback(
 	s.logDebugResponse(getResp, err)
 
 	return getResp, err
-}
-
-func redactSearchURLParams(rawURL string) string {
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		return rawURL
-	}
-
-	if parsed.RawQuery != "" {
-		parsed.RawQuery = "[REDACTED]"
-	}
-
-	return parsed.String()
 }
 
 func (s *SearXNGSearcher) handleNonOKResponse(resp *http.Response) error {

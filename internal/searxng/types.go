@@ -29,13 +29,14 @@ type WeatherLocation = answer.WeatherLocation
 // WeatherMeasure is a type alias kept for backward compatibility.
 type WeatherMeasure = answer.WeatherMeasure
 
+const maxRetryCap = 20
+
 var (
 	errURLRequired           = errors.New("SearXNG URL cannot be empty")
 	errTimeoutNegative       = errors.New("timeout cannot be negative")
 	errTimeoutZero           = errors.New("timeout must be greater than zero; omit it to use the 8s default")
 	errMaxRetriesNegative    = errors.New("max retries cannot be negative")
 	errMaxRetriesTooLarge    = errors.New("max retries cannot exceed 20")
-	maxRetryCap              = 20
 	errRetryDelayNegative    = errors.New("retry delay cannot be negative")
 	errRetryDelayTooSmall    = errors.New("retry delay must be at least 1s when set explicitly")
 	errMaxRetryDelayNegative = errors.New("max retry delay cannot be negative")
@@ -249,6 +250,8 @@ type Infobox struct {
 }
 
 // SearchResponse is the normalized response returned to CLI and MCP callers.
+//
+//nolint:recvcheck // IsEmpty accepts nil *SearchResponse while MarshalJSON uses a value receiver for value marshaling
 type SearchResponse struct {
 	Query               string         `json:"query"`
 	Warning             string         `json:"warning"`
@@ -261,46 +264,47 @@ type SearchResponse struct {
 	Debug               bool           `json:"-"`
 }
 
-// searchResponseJSON is an intermediate type used by MarshalJSON to avoid
-// anonymous struct definitions.
-type searchResponseJSON struct {
-	Query               string         `json:"query"`
-	Warning             string         `json:"warning"`
-	Answers             []Answer       `json:"answers,omitempty"`
-	NumberOfResults     int            `json:"number_of_results"`
-	Infoboxes           []Infobox      `json:"infoboxes,omitempty"`
-	Results             []SearchResult `json:"results"`
-	Suggestions         []string       `json:"suggestions"`
-	UnresponsiveEngines *[][]string    `json:"unresponsive_engines,omitempty"`
+// IsEmpty reports whether r is nil or contains no results, infoboxes, answers, or suggestions.
+func (r *SearchResponse) IsEmpty() bool {
+	if r == nil {
+		return true
+	}
+
+	return len(r.Results) == 0 &&
+		len(r.Infoboxes) == 0 &&
+		len(r.Answers) == 0 &&
+		len(r.Suggestions) == 0
 }
 
 // MarshalJSON uses a value receiver (not pointer) to avoid concurrent
 // modification of the SearchResponse during serialization.
 func (r SearchResponse) MarshalJSON() ([]byte, error) {
-	base := searchResponseJSON{
-		Query:           r.Query,
-		Warning:         r.Warning,
-		Answers:         r.Answers,
-		NumberOfResults: r.NumberOfResults,
-		Infoboxes:       r.Infoboxes,
-		Results:         r.Results,
-		Suggestions:     r.Suggestions,
-	}
 	if r.Results == nil {
-		base.Results = []SearchResult{}
+		r.Results = []SearchResult{}
 	}
 
 	if r.Suggestions == nil {
-		base.Suggestions = []string{}
+		r.Suggestions = []string{}
 	}
+
+	var unresponsiveEngines *[][]string
 
 	if r.Debug {
 		if r.UnresponsiveEngines == nil {
-			base.UnresponsiveEngines = new([][]string{})
+			unresponsiveEngines = new([][]string{})
 		} else {
-			base.UnresponsiveEngines = &r.UnresponsiveEngines
+			unresponsiveEngines = &r.UnresponsiveEngines
 		}
 	}
 
-	return json.Marshal(base)
+	type searchResponseAlias SearchResponse
+
+	return json.Marshal(struct {
+		searchResponseAlias
+
+		UnresponsiveEngines *[][]string `json:"unresponsive_engines,omitempty"`
+	}{
+		searchResponseAlias: searchResponseAlias(r),
+		UnresponsiveEngines: unresponsiveEngines,
+	})
 }

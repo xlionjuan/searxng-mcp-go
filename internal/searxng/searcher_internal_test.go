@@ -3,6 +3,7 @@ package searxng
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -13,70 +14,158 @@ import (
 	"searxng-mcp-go/internal/testhelper"
 )
 
-// --- isEmptyResponse tests ---
+// --- SearchResponse.IsEmpty tests ---
 
-func TestIsEmptyResponse(t *testing.T) {
+func TestSearchResponse_IsEmpty(t *testing.T) {
 	t.Parallel()
 
-	s := &SearXNGSearcher{}
+	t.Run("nil receiver", func(t *testing.T) {
+		t.Parallel()
+
+		var resp *SearchResponse
+		if !resp.IsEmpty() {
+			t.Fatal("IsEmpty() = false, want true for nil receiver")
+		}
+	})
 
 	t.Run("all empty", func(t *testing.T) {
 		t.Parallel()
 
-		if !s.isEmptyResponse(&SearchResponse{}) {
-			t.Fatal("isEmptyResponse() = false, want true for empty response")
+		if !(&SearchResponse{}).IsEmpty() {
+			t.Fatal("IsEmpty() = false, want true for empty response")
 		}
 	})
 
 	t.Run("with results", func(t *testing.T) {
 		t.Parallel()
 
-		if s.isEmptyResponse(&SearchResponse{
+		if (&SearchResponse{
 			Results: []SearchResult{{Title: "A"}},
-		}) {
-			t.Fatal("isEmptyResponse() = true, want false for response with results")
+		}).IsEmpty() {
+			t.Fatal("IsEmpty() = true, want false for response with results")
 		}
 	})
 
 	t.Run("with answers", func(t *testing.T) {
 		t.Parallel()
 
-		if s.isEmptyResponse(&SearchResponse{
+		if (&SearchResponse{
 			Answers: []Answer{{Answer: "test"}},
-		}) {
-			t.Fatal("isEmptyResponse() = true, want false for response with answers")
+		}).IsEmpty() {
+			t.Fatal("IsEmpty() = true, want false for response with answers")
 		}
 	})
 
 	t.Run("with infoboxes", func(t *testing.T) {
 		t.Parallel()
 
-		if s.isEmptyResponse(&SearchResponse{
+		if (&SearchResponse{
 			Infoboxes: []Infobox{{Infobox: "test"}},
-		}) {
-			t.Fatal("isEmptyResponse() = true, want false for response with infoboxes")
+		}).IsEmpty() {
+			t.Fatal("IsEmpty() = true, want false for response with infoboxes")
 		}
 	})
 
 	t.Run("with suggestions", func(t *testing.T) {
 		t.Parallel()
 
-		if s.isEmptyResponse(&SearchResponse{
+		if (&SearchResponse{
 			Suggestions: []string{"test"},
-		}) {
-			t.Fatal("isEmptyResponse() = true, want false for response with suggestions")
+		}).IsEmpty() {
+			t.Fatal("IsEmpty() = true, want false for response with suggestions")
 		}
 	})
 
 	t.Run("nil slices count as empty", func(t *testing.T) {
 		t.Parallel()
 
-		if !s.isEmptyResponse(&SearchResponse{
+		if !(&SearchResponse{
 			Results: nil,
-		}) {
-			t.Fatal("isEmptyResponse() = false, want true for nil Results")
+		}).IsEmpty() {
+			t.Fatal("IsEmpty() = false, want true for nil Results")
 		}
 	})
+}
+
+func TestSearchResponse_MarshalJSON_ExactOutput(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		resp SearchResponse
+		want string
+	}{
+		{
+			name: "debug false omits unresponsive_engines and keeps field order",
+			resp: SearchResponse{
+				Query:               "go",
+				Warning:             "warn",
+				NumberOfResults:     1,
+				UnresponsiveEngines: [][]string{{"google", "timeout"}},
+				Debug:               false,
+			},
+			want: `{"query":"go","warning":"warn","number_of_results":1,"results":[],"suggestions":[]}`,
+		},
+		{
+			name: "debug true with nil unresponsive_engines emits empty array",
+			resp: SearchResponse{
+				Query: "go",
+				Debug: true,
+			},
+			want: `{"query":"go","warning":"","number_of_results":0,"results":[],"suggestions":[],"unresponsive_engines":[]}`,
+		},
+		{
+			name: "debug true with empty slice emits empty array",
+			resp: SearchResponse{
+				Query:               "go",
+				UnresponsiveEngines: [][]string{},
+				Debug:               true,
+			},
+			want: `{"query":"go","warning":"","number_of_results":0,"results":[],"suggestions":[],"unresponsive_engines":[]}`,
+		},
+		{
+			name: "debug true full payload preserves field order",
+			resp: SearchResponse{
+				Query:               "go",
+				Warning:             "warn",
+				Answers:             []Answer{{Answer: "42"}},
+				NumberOfResults:     1,
+				Infoboxes:           []Infobox{{Infobox: "Go"}},
+				Results:             []SearchResult{{Title: "Go"}},
+				Suggestions:         []string{"golang"},
+				UnresponsiveEngines: [][]string{{"bing", "timeout"}},
+				Debug:               true,
+			},
+			want: `{"query":"go","warning":"warn","answers":[{"answer":"42","engine":""}],` +
+				`"number_of_results":1,"infoboxes":[{"infobox":"Go","content":""}],` +
+				`"results":[{"title":"Go","url":"","content":"","engine":""}],` +
+				`"suggestions":["golang"],"unresponsive_engines":[["bing","timeout"]]}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			valBytes, err := json.Marshal(tt.resp)
+			if err != nil {
+				t.Fatalf("json.Marshal(value) error = %v", err)
+			}
+
+			if string(valBytes) != tt.want {
+				t.Fatalf("json.Marshal(value) =\n%s\nwant:\n%s", valBytes, tt.want)
+			}
+
+			ptrBytes, err := json.Marshal(&tt.resp)
+			if err != nil {
+				t.Fatalf("json.Marshal(pointer) error = %v", err)
+			}
+
+			if string(ptrBytes) != tt.want {
+				t.Fatalf("json.Marshal(pointer) =\n%s\nwant:\n%s", ptrBytes, tt.want)
+			}
+		})
+	}
 }
 
 // --- Close tests ---
