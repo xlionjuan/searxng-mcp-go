@@ -9,8 +9,6 @@ import (
 	"testing"
 )
 
-// findParam returns the ParamDef with the given Name from SearchParams, or
-// fails the test if it cannot be found.
 func findParam(t *testing.T, name string) ParamDef {
 	t.Helper()
 
@@ -25,107 +23,81 @@ func findParam(t *testing.T, name string) ParamDef {
 	return ParamDef{}
 }
 
-// TestSearchParamsLimitDefaultMirrorsDefaultResultLimit is the drift guard
-// for issue #24: the limit ParamDef's Default string must equal
-// strconv.Itoa(DefaultResultLimit). If this fails, the JSON Schema, CLI
-// flag default, and runtime defaulting have desynchronized from
-// DefaultResultLimit.
-func TestSearchParamsLimitDefaultMirrorsDefaultResultLimit(t *testing.T) {
+// TestSearchParamsBoundsAgreeWithValidators verifies that ParamDef defaults,
+// enums, and runtime validator bounds/messages stay aligned with shared constants.
+func TestSearchParamsBoundsAgreeWithValidators(t *testing.T) {
 	t.Parallel()
 
-	p := findParam(t, "limit")
+	tests := []struct {
+		name        string
+		paramName   string
+		wantDefault string
+		valid       []int
+		invalid     []int
+		validate    func(int) error
+		wantErrSub  string
+	}{
+		{
+			name:        "safesearch",
+			paramName:   "safesearch",
+			wantDefault: strconv.Itoa(MinSafeSearch),
+			valid:       []int{MinSafeSearch, MaxSafeSearch},
+			invalid:     []int{MinSafeSearch - 1, MaxSafeSearch + 1},
+			validate:    validateSafesearch,
+			wantErrSub: strconv.Itoa(MinSafeSearch) + " off, " +
+				strconv.Itoa(MinSafeSearch+1) + " moderate, or " +
+				strconv.Itoa(MaxSafeSearch) + " strict",
+		},
+		{
+			name:        "pageno",
+			paramName:   "pageno",
+			wantDefault: strconv.Itoa(MinPageno),
+			valid:       []int{MinPageno},
+			invalid:     []int{MinPageno - 1},
+			validate:    func(v int) error { return validatePagination(&v, nil) },
+		},
+		{
+			name:        "limit",
+			paramName:   "limit",
+			wantDefault: strconv.Itoa(DefaultResultLimit),
+			valid:       []int{MinResultLimit, MaxResultLimit},
+			invalid:     []int{MinResultLimit - 1, MaxResultLimit + 1},
+			validate:    func(v int) error { return validatePagination(nil, &v) },
+			wantErrSub:  "between " + strconv.Itoa(MinResultLimit) + " and " + strconv.Itoa(MaxResultLimit),
+		},
+	}
 
-	if got, want := p.Default, strconv.Itoa(DefaultResultLimit); got != want {
-		t.Errorf("limit Default = %q, want %q (DefaultResultLimit)", got, want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			p := findParam(t, tt.paramName)
+			if p.Default != tt.wantDefault {
+				t.Errorf("%s Default = %q, want %q", tt.paramName, p.Default, tt.wantDefault)
+			}
+
+			for _, v := range tt.valid {
+				err := tt.validate(v)
+				if err != nil {
+					t.Errorf("%s(%d) = %v, want nil", tt.name, v, err)
+				}
+			}
+
+			for _, v := range tt.invalid {
+				err := tt.validate(v)
+				if err == nil {
+					t.Errorf("%s(%d) = nil, want error", tt.name, v)
+				} else if tt.wantErrSub != "" && !strings.Contains(err.Error(), tt.wantErrSub) {
+					t.Errorf("%s(%d) error %q missing %q", tt.name, v, err.Error(), tt.wantErrSub)
+				}
+			}
+		})
 	}
 }
 
-// TestSearchParamsSafeSearchBounds checks that the SafeSearch ParamDef
-// Default string matches MinSafeSearch and that validateSafesearch enforces
-// the shared bounds at runtime. The Minimum/Maximum pointer fields are
-// structurally guaranteed to match (they are constructed via new(MinSafeSearch)
-// and new(MaxSafeSearch)), so only the Default string and runtime validator
-// are tested here.
-func TestSearchParamsSafeSearchBounds(t *testing.T) {
-	t.Parallel()
-
-	p := findParam(t, "safesearch")
-
-	if p.Default != strconv.Itoa(MinSafeSearch) {
-		t.Errorf("safesearch Default = %q, want %d (MinSafeSearch)", p.Default, MinSafeSearch)
-	}
-
-	// Runtime validator agreement: validateSafesearch must reject values
-	// outside [MinSafeSearch, MaxSafeSearch] and accept values within.
-	for _, value := range []int{MinSafeSearch - 1, MaxSafeSearch + 1} {
-		err := validateSafesearch(value)
-		if err == nil {
-			t.Errorf("validateSafesearch(%d) = nil, want error", value)
-		}
-	}
-
-	for _, value := range []int{MinSafeSearch, MaxSafeSearch} {
-		err := validateSafesearch(value)
-		if err != nil {
-			t.Errorf("validateSafesearch(%d) = %v, want nil", value, err)
-		}
-	}
-}
-
-// TestSearchParamsPagenoBounds checks that the pageno ParamDef Default
-// string matches MinPageno and that validatePagination enforces the same
-// minimum at runtime. The Minimum pointer field is structurally guaranteed
-// to match (constructed via new(MinPageno)).
-func TestSearchParamsPagenoBounds(t *testing.T) {
-	t.Parallel()
-
-	p := findParam(t, "pageno")
-
-	if p.Default != strconv.Itoa(MinPageno) {
-		t.Errorf("pageno Default = %q, want %d (MinPageno)", p.Default, MinPageno)
-	}
-
-	// validatePagination must reject values below MinPageno and accept
-	// values at the boundary.
-	err := validatePagination(new(MinPageno-1), nil)
-	if err == nil {
-		t.Errorf("validatePagination(pageno=%d) = nil, want error", MinPageno-1)
-	}
-
-	err = validatePagination(new(MinPageno), nil)
-	if err != nil {
-		t.Errorf("validatePagination(pageno=%d) = %v, want nil", MinPageno, err)
-	}
-}
-
-// TestSearchParamsLimitBounds checks that validatePagination enforces the
-// shared bounds (MinResultLimit, MaxResultLimit) at runtime. The
-// Minimum/Maximum pointer fields are structurally guaranteed to match
-// (constructed via new(MinResultLimit)/new(MaxResultLimit)).
-func TestSearchParamsLimitBounds(t *testing.T) {
-	t.Parallel()
-
-	// Runtime validator agreement.
-	for _, value := range []int{MinResultLimit - 1, MaxResultLimit + 1} {
-		err := validatePagination(nil, new(value))
-		if err == nil {
-			t.Errorf("validatePagination(limit=%d) = nil, want error", value)
-		}
-	}
-
-	for _, value := range []int{MinResultLimit, MaxResultLimit} {
-		err := validatePagination(nil, new(value))
-		if err != nil {
-			t.Errorf("validatePagination(limit=%d) = %v, want nil", value, err)
-		}
-	}
-}
-
-// TestSearchParamsTimeRangeEnum is the drift guard for the time_range
-// ParamDef: its Enum must equal ["", "day", "month", "year"], which is
-// ValidTimeRanges() with the empty "no restriction" sentinel prepended.
-// This keeps the JSON Schema enum in sync with the runtime validator.
-func TestSearchParamsTimeRangeEnum(t *testing.T) {
+// TestSearchParamsTimeRangeContract guards the time_range enum, validator
+// agreement, error message, and ValidTimeRanges defensive copy behavior.
+func TestSearchParamsTimeRangeContract(t *testing.T) {
 	t.Parallel()
 
 	p := findParam(t, "time_range")
@@ -135,136 +107,51 @@ func TestSearchParamsTimeRangeEnum(t *testing.T) {
 		t.Fatalf("time_range Enum = %v, want %v", p.Enum, want)
 	}
 
-	// Runtime validator agreement: validateTimeRange must accept every
-	// non-empty value in ValidTimeRanges() plus "" ("no restriction"),
-	// and reject a synthetic value.
-	for _, value := range append(ValidTimeRanges(), "") {
-		err := validateTimeRange(value)
+	for _, v := range want {
+		err := validateTimeRange(v)
 		if err != nil {
-			t.Errorf("validateTimeRange(%q) = %v, want nil", value, err)
+			t.Errorf("validateTimeRange(%q) = %v, want nil", v, err)
 		}
 	}
 
 	err := validateTimeRange("definitely-not-a-range")
-	if err == nil {
-		t.Error(`validateTimeRange("definitely-not-a-range") = nil, want error`)
-	}
-}
-
-// TestValidTimeRangesReturnsDefensiveCopy guards the public accessor shape:
-// callers must not be able to mutate the canonical time_range list used by
-// schema generation and validation.
-func TestValidTimeRangesReturnsDefensiveCopy(t *testing.T) {
-	t.Parallel()
-
-	ranges := ValidTimeRanges()
-	if len(ranges) == 0 {
-		t.Fatal("ValidTimeRanges() returned an empty list")
-	}
-
-	original := ValidTimeRanges()
-	ranges[0] = "mutated"
-
-	afterMutation := ValidTimeRanges()
-	if afterMutation[0] != original[0] {
-		t.Fatalf("ValidTimeRanges() returned shared state: got first value %q, want %q", afterMutation[0], original[0])
-	}
-}
-
-// TestValidateTimeRangeErrorMessageUsesValidTimeRanges guards the error
-// message in validateTimeRange so it does not silently drift from the
-// shared ValidTimeRanges() list. The message is generated from
-// strings.Join(ValidTimeRanges(), ", "), so an extra or missing range entry
-// shows up here.
-func TestValidateTimeRangeErrorMessageUsesValidTimeRanges(t *testing.T) {
-	t.Parallel()
-
-	err := validateTimeRange("nope")
-	if err == nil {
-		t.Fatal("validateTimeRange(\"nope\") = nil, want error")
-	}
 
 	wantSubstr := strings.Join(ValidTimeRanges(), ", ")
-	if !strings.Contains(err.Error(), wantSubstr) {
-		t.Errorf("error %q does not contain %q (ValidTimeRanges join)", err.Error(), wantSubstr)
+	if err == nil || !strings.Contains(err.Error(), wantSubstr) {
+		t.Errorf("validateTimeRange(invalid) = %v, want error containing %q", err, wantSubstr)
+	}
+
+	ranges := ValidTimeRanges()
+	original := ranges[0]
+	ranges[0] = "mutated"
+
+	if got := ValidTimeRanges()[0]; got != original {
+		t.Fatalf("ValidTimeRanges() returned shared state: got %q, want %q", got, original)
 	}
 }
 
-// TestValidatePaginationErrorMessageUsesBounds guards the limit error
-// message in validatePagination so it does not silently drift from the
-// shared MinResultLimit/MaxResultLimit bounds.
-func TestValidatePaginationErrorMessageUsesBounds(t *testing.T) {
-	t.Parallel()
-
-	err := validatePagination(nil, new(MaxResultLimit+1))
-	if err == nil {
-		t.Fatal("validatePagination(limit=MaxResultLimit+1) = nil, want error")
-	}
-
-	wantSubstr := "between " + strconv.Itoa(MinResultLimit) + " and " + strconv.Itoa(MaxResultLimit)
-	if !strings.Contains(err.Error(), wantSubstr) {
-		t.Errorf("error %q does not contain %q", err.Error(), wantSubstr)
-	}
-}
-
-// TestValidateSafesearchErrorMessageUsesBounds guards the safesearch
-// error message so it does not silently drift from the shared
-// MinSafeSearch/MaxSafeSearch bounds.
-func TestValidateSafesearchErrorMessageUsesBounds(t *testing.T) {
-	t.Parallel()
-
-	err := validateSafesearch(MaxSafeSearch + 1)
-	if err == nil {
-		t.Fatal("validateSafesearch(MaxSafeSearch+1) = nil, want error")
-	}
-
-	wantSubstr := strconv.Itoa(MinSafeSearch) + " off, " +
-		strconv.Itoa(MinSafeSearch+1) + " moderate, or " +
-		strconv.Itoa(MaxSafeSearch) + " strict"
-	if !strings.Contains(err.Error(), wantSubstr) {
-		t.Errorf("error %q does not contain %q", err.Error(), wantSubstr)
-	}
-}
-
-// TestSearchArgsFieldsMatchSearchParams is the drift guard that ensures every
-// ParamDef in SearchParams has a matching json-tagged field in SearchArgs,
-// and vice versa. If a new parameter is added to SearchParams without adding
-// a corresponding field to SearchArgs (or if a SearchArgs field is renamed
-// without updating SearchParams), this test fails.
+// TestSearchArgsFieldsMatchSearchParams ensures every SearchParams entry has a
+// matching json-tagged field in SearchArgs, and vice versa.
 func TestSearchArgsFieldsMatchSearchParams(t *testing.T) {
 	t.Parallel()
 
-	// Build set of json tag names from SearchArgs struct fields.
-	argsType := reflect.TypeFor[SearchArgs]()
 	argsFieldTags := make(map[string]bool)
 
-	for field := range argsType.Fields() {
-		tag := field.Tag.Get("json")
-		if tag == "" {
-			continue
+	for field := range reflect.TypeFor[SearchArgs]().Fields() {
+		tag, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if tag != "" {
+			argsFieldTags[tag] = true
 		}
-
-		// Strip omitempty etc. — take only the name before comma.
-		tag, _, _ = strings.Cut(tag, ",")
-
-		argsFieldTags[tag] = true
 	}
 
-	// Build set of param names from SearchParams.
-	paramNames := make(map[string]bool)
-
+	paramNames := make(map[string]bool, len(SearchParams))
 	for _, p := range SearchParams {
 		paramNames[p.Name] = true
-	}
-
-	// Every SearchParams name must have a matching SearchArgs json tag.
-	for _, p := range SearchParams {
 		if !argsFieldTags[p.Name] {
 			t.Errorf("SearchParams has %q but SearchArgs has no json tag %q", p.Name, p.Name)
 		}
 	}
 
-	// Every SearchArgs json tag must have a matching SearchParams entry.
 	for tag := range argsFieldTags {
 		if !paramNames[tag] {
 			t.Errorf("SearchArgs has json tag %q but SearchParams has no entry for it", tag)
@@ -272,105 +159,66 @@ func TestSearchArgsFieldsMatchSearchParams(t *testing.T) {
 	}
 }
 
-// TestNewSearchArgsDefaultLimit verifies that NewSearchArgs sets Limit to
-// DefaultResultLimit. This guards against accidental drift if the defaulting
-// policy moves out of the constructor into callers (which would re-introduce
-// the duplication that NewSearchArgs was designed to eliminate).
-func TestNewSearchArgsDefaultLimit(t *testing.T) {
+// TestSearchArgsDefaultLimit guards NewSearchArgs and ApplyDefaults limit defaulting.
+func TestSearchArgsDefaultLimit(t *testing.T) {
 	t.Parallel()
 
 	args := NewSearchArgs("test")
-
-	if args.Limit == nil {
-		t.Fatal("NewSearchArgs().Limit = nil, want non-nil")
-	}
-
-	if *args.Limit != DefaultResultLimit {
-		t.Fatalf("NewSearchArgs().Limit = %d, want %d", *args.Limit, DefaultResultLimit)
+	if args.Limit == nil || *args.Limit != DefaultResultLimit {
+		t.Fatalf("NewSearchArgs().Limit = %v, want %d", args.Limit, DefaultResultLimit)
 	}
 
 	if args.Pageno != nil {
 		t.Fatal("NewSearchArgs().Pageno = non-nil, want nil")
 	}
+
+	empty := &SearchArgs{Query: "test"}
+	empty.ApplyDefaults()
+
+	if empty.Limit == nil || *empty.Limit != DefaultResultLimit {
+		t.Fatalf("ApplyDefaults() Limit = %v, want %d", empty.Limit, DefaultResultLimit)
+	}
+
+	limit := 7
+	preset := &SearchArgs{Query: "test", Limit: &limit}
+	preset.ApplyDefaults()
+
+	if preset.Limit != &limit {
+		t.Fatalf("ApplyDefaults() replaced explicit Limit pointer %v with %v", &limit, preset.Limit)
+	}
 }
 
-// TestApplyDefaultsFillsNilLimit verifies that ApplyDefaults fills a nil
-// Limit with DefaultResultLimit and is a no-op when Limit is already set.
-// This is the MCP path's entry point for defaulting.
-func TestApplyDefaultsFillsNilLimit(t *testing.T) {
-	t.Parallel()
-
-	t.Run("fills nil limit", func(t *testing.T) {
-		t.Parallel()
-
-		args := &SearchArgs{Query: "test"}
-
-		if args.Limit != nil {
-			t.Fatal("test setup: expected nil limit")
-		}
-
-		args.ApplyDefaults()
-
-		if args.Limit == nil {
-			t.Fatal("ApplyDefaults() left Limit = nil, want non-nil")
-		}
-
-		if *args.Limit != DefaultResultLimit {
-			t.Fatalf("ApplyDefaults() Limit = %d, want %d", *args.Limit, DefaultResultLimit)
-		}
-	})
-
-	t.Run("no-op when limit already set", func(t *testing.T) {
-		t.Parallel()
-
-		limit := 7
-		args := &SearchArgs{Query: "test", Limit: &limit}
-
-		args.ApplyDefaults()
-
-		if args.Limit != &limit {
-			t.Fatalf("ApplyDefaults() changed Limit from %v to %v", &limit, args.Limit)
-		}
-	})
-}
-
-// TestParamDefJSONSchema locks the translation contract for ParamDef.JSONSchema.
+// TestParamDefJSONSchema locks the translation contract for ParamDef.JSONSchema,
+// including shared defaults and length/byte-limit metadata.
 func TestParamDefJSONSchema(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name     string
-		param    ParamDef
-		wantType any
-		wantKeys []string
+		name        string
+		wantType    any
+		wantKeys    []string
+		wantDefault any
 	}{
+		{name: "query", wantType: "string", wantKeys: []string{"type", "description", "maxLength"}},
 		{
-			name: "query", param: findParam(t, "query"),
-			wantType: "string", wantKeys: []string{"type", "description", "maxLength"},
+			name: "language", wantType: "string",
+			wantKeys: []string{"type", "description", "maxLength", "default"}, wantDefault: "",
 		},
 		{
-			name: "language", param: findParam(t, "language"),
-			wantType: "string", wantKeys: []string{"type", "description", "maxLength", "default"},
+			name: "safesearch", wantType: "integer",
+			wantKeys:    []string{"type", "description", "default", "minimum", "maximum"},
+			wantDefault: MinSafeSearch,
+		},
+		{name: "time_range", wantType: "string", wantKeys: []string{"type", "description", "enum"}},
+		{name: "categories", wantType: "string", wantKeys: []string{"type", "description", "examples"}},
+		{
+			name: "pageno", wantType: []string{"null", "integer"},
+			wantKeys: []string{"type", "description", "default", "minimum"}, wantDefault: MinPageno,
 		},
 		{
-			name: "safesearch", param: findParam(t, "safesearch"),
-			wantType: "integer", wantKeys: []string{"type", "description", "default", "minimum", "maximum"},
-		},
-		{
-			name: "time_range", param: findParam(t, "time_range"),
-			wantType: "string", wantKeys: []string{"type", "description", "enum"},
-		},
-		{
-			name: "categories", param: findParam(t, "categories"),
-			wantType: "string", wantKeys: []string{"type", "description", "examples"},
-		},
-		{
-			name: "pageno", param: findParam(t, "pageno"),
-			wantType: []string{"null", "integer"}, wantKeys: []string{"type", "description", "default", "minimum"},
-		},
-		{
-			name: "limit", param: findParam(t, "limit"),
-			wantType: "integer", wantKeys: []string{"type", "description", "default", "minimum", "maximum"},
+			name: "limit", wantType: "integer",
+			wantKeys:    []string{"type", "description", "default", "minimum", "maximum"},
+			wantDefault: DefaultResultLimit,
 		},
 	}
 
@@ -378,11 +226,7 @@ func TestParamDefJSONSchema(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := tt.param.JSONSchema()
-			if got == nil {
-				t.Fatal("ParamDef.JSONSchema returned nil")
-			}
-
+			got := findParam(t, tt.name).JSONSchema()
 			if !reflect.DeepEqual(got["type"], tt.wantType) {
 				t.Errorf("type = %v (%T), want %v (%T)", got["type"], got["type"], tt.wantType, tt.wantType)
 			}
@@ -392,38 +236,38 @@ func TestParamDefJSONSchema(t *testing.T) {
 					t.Errorf("missing key %q", key)
 				}
 			}
+
+			if tt.wantDefault != nil && !reflect.DeepEqual(got["default"], tt.wantDefault) {
+				t.Errorf("default = %v (%T), want %v (%T)", got["default"], got["default"], tt.wantDefault, tt.wantDefault)
+			}
 		})
 	}
 }
 
-func TestCSVParamDefDocumentsByteLimit(t *testing.T) {
+func TestParamDefLengthDocumentation(t *testing.T) {
 	t.Parallel()
 
-	wantLimit := fmt.Sprintf("%d bytes", MaxCSVInputBytes)
-	wantDescriptionLimit := fmt.Sprintf("%d UTF-8 bytes", MaxCSVInputBytes)
+	wantCSVBytes := fmt.Sprintf("%d bytes", MaxCSVInputBytes)
+	wantCSVDesc := fmt.Sprintf("%d UTF-8 bytes", MaxCSVInputBytes)
 
 	for _, name := range []string{"categories", "engines"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			param := findParam(t, name)
-			if !strings.Contains(param.Description, wantDescriptionLimit) {
-				t.Errorf("%s Description = %q, want %q", name, param.Description, wantDescriptionLimit)
-			}
+			p := findParam(t, name)
+			schema := p.JSONSchema()
 
-			if !strings.Contains(param.CLIHelp, wantLimit) {
-				t.Errorf("%s CLIHelp = %q, want %q", name, param.CLIHelp, wantLimit)
-			}
-
-			schema := param.JSONSchema()
-
-			description, ok := schema["description"].(string)
+			desc, ok := schema["description"].(string)
 			if !ok {
 				t.Fatalf("%s JSON Schema description has unexpected type %T", name, schema["description"])
 			}
 
-			if !strings.Contains(description, wantDescriptionLimit) {
-				t.Errorf("%s JSON Schema description = %q, want %q", name, description, wantDescriptionLimit)
+			if !strings.Contains(p.Description, wantCSVDesc) || !strings.Contains(desc, wantCSVDesc) {
+				t.Errorf("%s description missing %q", name, wantCSVDesc)
+			}
+
+			if !strings.Contains(p.CLIHelp, wantCSVBytes) {
+				t.Errorf("%s CLIHelp = %q, want %q", name, p.CLIHelp, wantCSVBytes)
 			}
 
 			if _, ok := schema["maxLength"]; ok {
@@ -433,120 +277,23 @@ func TestCSVParamDefDocumentsByteLimit(t *testing.T) {
 	}
 }
 
-// TestSearchParamsLanguageLengthUsesSharedBound verifies that the language
-// metadata exposes the same total-rune bound used by validation and describes
-// it in both renderer inputs.
-func TestSearchParamsLanguageLengthUsesSharedBound(t *testing.T) {
+func TestParamDefLanguageLengthDocumentation(t *testing.T) {
 	t.Parallel()
 
 	p := findParam(t, "language")
-	if p.MaxLength == nil {
-		t.Fatal("language MaxLength is nil, want shared MaxLanguageLength")
+	if p.MaxLength == nil || *p.MaxLength != MaxLanguageLength {
+		t.Fatalf("language MaxLength = %v, want %d", p.MaxLength, MaxLanguageLength)
 	}
 
-	if got, want := *p.MaxLength, MaxLanguageLength; got != want {
-		t.Fatalf("language MaxLength = %d, want %d (MaxLanguageLength)", got, want)
+	if got, ok := p.JSONSchema()["maxLength"].(int); !ok || got != MaxLanguageLength {
+		t.Fatalf("language schema maxLength = %v, want %d", p.JSONSchema()["maxLength"], MaxLanguageLength)
 	}
 
-	schema := p.JSONSchema()
+	wantDesc := fmt.Sprintf("Maximum %d runes for the full value", MaxLanguageLength)
 
-	rawMaxLength, ok := schema["maxLength"]
-	if !ok {
-		t.Fatal("language JSON schema is missing maxLength")
-	}
-
-	if got, ok := rawMaxLength.(int); !ok || got != MaxLanguageLength {
-		t.Fatalf("language JSON schema maxLength = %v (%T), want %d", rawMaxLength, rawMaxLength, MaxLanguageLength)
-	}
-
-	wantDescription := fmt.Sprintf("Maximum %d runes for the full value", MaxLanguageLength)
-	if !strings.Contains(p.Description, wantDescription) {
-		t.Errorf("language Description = %q, want to contain %q", p.Description, wantDescription)
-	}
-
-	wantCLIHelp := fmt.Sprintf("[max %d runes]", MaxLanguageLength)
-	if !strings.Contains(p.CLIHelp, wantCLIHelp) {
-		t.Errorf("language CLIHelp = %q, want to contain %q", p.CLIHelp, wantCLIHelp)
-	}
-}
-
-// TestJSONSchemaDefaultDerivesFromConstant verifies that every int-typed
-// parameter with a DefaultInt carries a JSON Schema "default" that matches
-// its source constant. This guards against drift between the schema and the
-// canonical default value.
-func TestJSONSchemaDefaultDerivesFromConstant(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name      string
-		paramName string
-		want      int
-	}{
-		{name: "limit", paramName: "limit", want: DefaultResultLimit},
-		{name: "safesearch", paramName: "safesearch", want: MinSafeSearch},
-		{name: "pageno", paramName: "pageno", want: MinPageno},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			p := findParam(t, tt.paramName)
-			schema := p.JSONSchema()
-
-			raw, ok := schema["default"]
-			if !ok {
-				t.Fatal("JSONSchema() missing \"default\" key")
-			}
-
-			got, ok := raw.(int)
-			if !ok {
-				t.Fatalf("JSONSchema() default = %v (%T), want int", raw, raw)
-			}
-
-			if got != tt.want {
-				t.Errorf("JSONSchema() default = %d, want %d", got, tt.want)
-			}
-		})
-	}
-}
-
-// TestJSONSchemaStringDefaultDerivesFromConstant verifies that every
-// string-typed parameter with a DefaultStr carries a JSON Schema "default"
-// that matches its source constant. This guards against drift between the
-// schema and the canonical default value.
-func TestJSONSchemaStringDefaultDerivesFromConstant(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name      string
-		paramName string
-		want      string
-	}{
-		{name: "language", paramName: "language", want: ""},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			p := findParam(t, tt.paramName)
-			schema := p.JSONSchema()
-
-			raw, ok := schema["default"]
-			if !ok {
-				t.Fatal("JSONSchema() missing \"default\" key")
-			}
-
-			got, ok := raw.(string)
-			if !ok {
-				t.Fatalf("JSONSchema() default = %v (%T), want string", raw, raw)
-			}
-
-			if got != tt.want {
-				t.Errorf("JSONSchema() default = %q, want %q", got, tt.want)
-			}
-		})
+	wantHelp := fmt.Sprintf("[max %d runes]", MaxLanguageLength)
+	if !strings.Contains(p.Description, wantDesc) || !strings.Contains(p.CLIHelp, wantHelp) {
+		t.Errorf("language docs missing %q or %q", wantDesc, wantHelp)
 	}
 }
 
@@ -560,52 +307,13 @@ func TestParamDefFlagDefault(t *testing.T) {
 		wantVal any
 		wantErr bool
 	}{
-		{
-			name:    "string query",
-			param:   findParam(t, "query"),
-			wantVal: "",
-			wantErr: false,
-		},
-		{
-			name:    "string language",
-			param:   findParam(t, "language"),
-			wantVal: "",
-			wantErr: false,
-		},
-		{
-			name:    "int safesearch",
-			param:   findParam(t, "safesearch"),
-			wantVal: MinSafeSearch,
-			wantErr: false,
-		},
-		{
-			name:    "int pageno",
-			param:   findParam(t, "pageno"),
-			wantVal: MinPageno,
-			wantErr: false,
-		},
-		{
-			name:    "int limit",
-			param:   findParam(t, "limit"),
-			wantVal: DefaultResultLimit,
-			wantErr: false,
-		},
-		{
-			name: "unknown go type",
-			param: ParamDef{
-				Name: "bad", GoType: "float64", Default: "1.5",
-			},
-			wantVal: nil,
-			wantErr: true,
-		},
-		{
-			name: "int with unparseable default",
-			param: ParamDef{
-				Name: "badint", GoType: "int", Default: "not-a-number",
-			},
-			wantVal: nil,
-			wantErr: true,
-		},
+		{name: "string query", param: findParam(t, "query"), wantVal: ""},
+		{name: "string language", param: findParam(t, "language"), wantVal: ""},
+		{name: "int safesearch", param: findParam(t, "safesearch"), wantVal: MinSafeSearch},
+		{name: "int pageno", param: findParam(t, "pageno"), wantVal: MinPageno},
+		{name: "int limit", param: findParam(t, "limit"), wantVal: DefaultResultLimit},
+		{name: "unknown go type", param: ParamDef{Name: "bad", GoType: "float64", Default: "1.5"}, wantErr: true},
+		{name: "int unparseable default", param: ParamDef{Name: "badint", GoType: "int", Default: "nope"}, wantErr: true},
 	}
 
 	for _, tt := range tests {
@@ -613,7 +321,6 @@ func TestParamDefFlagDefault(t *testing.T) {
 			t.Parallel()
 
 			got, err := tt.param.FlagDefault()
-
 			if tt.wantErr {
 				if err == nil {
 					t.Fatal("FlagDefault() = nil, want error")
@@ -622,12 +329,8 @@ func TestParamDefFlagDefault(t *testing.T) {
 				return
 			}
 
-			if err != nil {
-				t.Fatalf("FlagDefault() = %v, %v, want %v, nil", got, err, tt.wantVal)
-			}
-
-			if got != tt.wantVal {
-				t.Errorf("FlagDefault() = %v (%T), want %v (%T)", got, got, tt.wantVal, tt.wantVal)
+			if err != nil || got != tt.wantVal {
+				t.Errorf("FlagDefault() = %v (%T), %v; want %v (%T), nil", got, got, err, tt.wantVal, tt.wantVal)
 			}
 		})
 	}
@@ -639,61 +342,33 @@ func TestParamDefCLIHelpLine(t *testing.T) {
 
 	tests := []struct {
 		name       string
-		param      ParamDef
 		wantPrefix string
-		wantSuffix string
 	}{
-		{
-			name:       "query",
-			param:      findParam(t, "query"),
-			wantPrefix: "  --query string",
-			wantSuffix: findParam(t, "query").CLIHelp,
-		},
-		{
-			name:       "safesearch",
-			param:      findParam(t, "safesearch"),
-			wantPrefix: "  --safesearch 0-2",
-			wantSuffix: findParam(t, "safesearch").CLIHelp,
-		},
-		{
-			name:       "pageno",
-			param:      findParam(t, "pageno"),
-			wantPrefix: "  --pageno N",
-			wantSuffix: findParam(t, "pageno").CLIHelp,
-		},
-		{
-			name:       "limit",
-			param:      findParam(t, "limit"),
-			wantPrefix: "  --limit N",
-			wantSuffix: findParam(t, "limit").CLIHelp,
-		},
-		{
-			name:       "categories",
-			param:      findParam(t, "categories"),
-			wantPrefix: "  --categories CAT",
-			wantSuffix: findParam(t, "categories").CLIHelp,
-		},
+		{name: "query", wantPrefix: "  --query string"},
+		{name: "safesearch", wantPrefix: "  --safesearch 0-2"},
+		{name: "pageno", wantPrefix: "  --pageno N"},
+		{name: "limit", wantPrefix: "  --limit N"},
+		{name: "categories", wantPrefix: "  --categories CAT"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := tt.param.CLIHelpLine()
+			p := findParam(t, tt.name)
+			got := p.CLIHelpLine()
 
 			if !strings.HasPrefix(got, tt.wantPrefix) {
 				t.Errorf("CLIHelpLine() = %q, want prefix %q", got, tt.wantPrefix)
 			}
 
-			if !strings.HasSuffix(got, tt.wantSuffix) {
-				t.Errorf("CLIHelpLine() = %q, want suffix %q", got, tt.wantSuffix)
+			if !strings.HasSuffix(got, p.CLIHelp) {
+				t.Errorf("CLIHelpLine() = %q, want suffix %q", got, p.CLIHelp)
 			}
 
-			// Verify the padding is at least 1 space and lines up to 18-char column.
-			flagExpr := "--" + tt.param.Name + " " + tt.param.CLIType
-
-			if len(got) < len("  "+flagExpr+" ") {
-				t.Errorf("CLIHelpLine() length = %d, want at least %d", len(got), len("  "+flagExpr+" "))
+			minLen := len("  --" + p.Name + " " + p.CLIType + " ")
+			if len(got) < minLen {
+				t.Errorf("CLIHelpLine() length = %d, want at least %d", len(got), minLen)
 			}
 		})
 	}
