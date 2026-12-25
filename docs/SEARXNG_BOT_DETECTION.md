@@ -60,6 +60,10 @@ the same function to emulate browser-like headers and pass the limiter filters.
 
 The Sec-CH-UA family and `Priority` are not checked by any file under `searxng-server-test/searxng/searx/botdetection/`. They are sent only to look like a real Chrome request and reduce the chance that future filters or downstream proxies flag the request. Keep them as defensive padding unless there is a concrete reason to drop them.
 
+### Chrome Version Update Policy
+
+`defaultChromeVersion` (in `internal/searxng/request.go`) is the single source of truth from which both `defaultUserAgent` and `defaultSecChUa` are derived. Bump it only when there is concrete evidence of limiter blocking—consistent HTTP `429` responses or SearXNG `limiter` logs rejecting requests under known bot-detection patterns. Do not bump speculatively.
+
 ### Accept-Encoding handling
 
 `setBrowserHeaders()` does **not** set `Accept-Encoding`. Go's `net/http.Transport` automatically adds `Accept-Encoding: gzip` when the caller has not set the header and `DisableCompression` is `false`, which satisfies `http_accept_encoding` (accepts `gzip` or `deflate`).
